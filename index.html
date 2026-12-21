@@ -1,0 +1,924 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>Santa's Magic Wish | Department of Engineering</title>
+  <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Playfair+Display:ital,wght@0,700;1,700&family=Poppins:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+
+    :root {
+      --gold: #f6d379;
+      --gold-deep: #c9942d;
+      --crimson: #8c161c;
+      --emerald: #13472c;
+    }
+
+    body {
+      font-family: 'Poppins', system-ui, -apple-system, sans-serif;
+      min-height: 100dvh;
+      width: 100vw;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: #6f0f14;
+      color: #fff;
+      transition: background 0.6s ease;
+    }
+
+    body.theme-red {
+      background: radial-gradient(circle at 50% 30%, #b52127 0%, #7d1117 70%, #4d080c 100%);
+    }
+    body.theme-white {
+      background: radial-gradient(circle at 50% 40%, #fffef9 0%, #f5efe1 100%);
+      color: #1f2937;
+    }
+    body.theme-emerald {
+      background: radial-gradient(circle at 50% 30%, #1d5c3b 0%, #0d3320 75%, #071e12 100%);
+    }
+
+    /* Animated Ken Burns Background Artwork Layer */
+    .bg-photo-wrap {
+      position: fixed;
+      inset: 0;
+      z-index: 1;
+      overflow: hidden;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.75s ease;
+    }
+    .bg-photo-wrap.visible { opacity: 1; }
+    .bg-photo-wrap img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      opacity: 0.45;
+      animation: kenBurns 13s ease-in-out infinite alternate;
+      filter: saturate(1.15);
+    }
+    @keyframes kenBurns {
+      0%   { transform: scale(1.0) translate(0, 0); }
+      100% { transform: scale(1.12) translate(-1.5%, -1.5%); }
+    }
+
+    /* Snowfall & Confetti Canvas */
+    #fx-canvas {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+      z-index: 20;
+    }
+
+    /* Main Mobile Stage */
+    .stage {
+      position: relative;
+      z-index: 10;
+      width: 100%;
+      max-width: 430px;
+      height: 100dvh;
+      max-height: 860px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: space-between;
+      padding: 14px 22px 56px;
+      text-align: center;
+      overflow: hidden;
+    }
+
+    /* Top Live EMQX MQTT Status Bar */
+    .top-bar {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 6px 14px;
+      border-radius: 999px;
+      background: rgba(0, 0, 0, 0.36);
+      border: 1px solid rgba(246, 211, 121, 0.32);
+      backdrop-filter: blur(8px);
+      font-size: 11px;
+      font-weight: 600;
+      color: #fff4d2;
+      flex-shrink: 0;
+    }
+    body.theme-white .top-bar {
+      background: rgba(90, 13, 18, 0.08);
+      border-color: rgba(154, 107, 22, 0.3);
+      color: #5a0d12;
+    }
+    .dot {
+      display: inline-block;
+      width: 8px; height: 8px; border-radius: 50%;
+      background: #f59e0b; margin-right: 6px;
+    }
+    .dot.ok { background: #22c55e; box-shadow: 0 0 8px #22c55e; }
+
+    /* Screens */
+    .screen {
+      display: none;
+      width: 100%;
+      flex: 1;
+      flex-direction: column;
+      align-items: center;
+      justify-content: space-between;
+      padding: 14px 0 8px;
+      animation: screenIn 0.5s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    }
+    .screen.active { display: flex; }
+
+    @keyframes screenIn {
+      from { opacity: 0; transform: translateY(14px) scale(0.96); }
+      to   { opacity: 1; transform: translateY(0) scale(1); }
+    }
+
+    .sparkle {
+      position: absolute;
+      color: var(--gold);
+      pointer-events: none;
+      animation: twinkle 1.8s infinite ease-in-out;
+      text-shadow: 0 0 10px rgba(255, 226, 138, 0.8);
+    }
+    @keyframes twinkle {
+      0%, 100% { transform: scale(0.75) rotate(0deg); opacity: 0.35; }
+      50%      { transform: scale(1.28) rotate(18deg); opacity: 1; }
+    }
+
+    .gold-title {
+      font-family: 'Fredoka', sans-serif;
+      font-size: 34px;
+      font-weight: 700;
+      line-height: 1.14;
+      background: linear-gradient(180deg, #fff7d6 0%, #f3c864 55%, #c78b24 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      filter: drop-shadow(0 3px 8px rgba(0,0,0,0.45));
+    }
+
+    .script-title {
+      font-family: 'Playfair Display', serif;
+      font-style: italic;
+      font-size: 36px;
+      font-weight: 700;
+      line-height: 1.2;
+      background: linear-gradient(180deg, #fff9e0 0%, #f6cf71 55%, #c98f27 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      filter: drop-shadow(0 4px 12px rgba(0,0,0,0.5));
+    }
+
+    .bell-top {
+      font-size: 46px;
+      filter: drop-shadow(0 6px 14px rgba(0,0,0,0.4));
+      animation: bellSwing 1.5s ease-in-out infinite;
+    }
+    @keyframes bellSwing {
+      0%, 100% { transform: rotate(-10deg); }
+      50%      { transform: rotate(10deg); }
+    }
+
+    /* ================= STEP 1: INSTRUCTIONS RING ================= */
+    .inst-ring {
+      position: relative;
+      width: 280px;
+      height: 280px;
+      border-radius: 50%;
+      border: 3px solid rgba(246, 211, 121, 0.78);
+      box-shadow: 0 0 32px rgba(246, 211, 121, 0.25), inset 0 0 28px rgba(0,0,0,0.38);
+      background: rgba(95, 10, 15, 0.62);
+      backdrop-filter: blur(8px);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 14px;
+      padding: 20px;
+    }
+    .inst-box {
+      width: 100%;
+      padding: 10px 12px;
+      border-radius: 16px;
+      border: 1.5px solid transparent;
+      transition: all 0.3s ease;
+    }
+    .inst-box.highlight {
+      background: rgba(246, 211, 121, 0.28);
+      border-color: #ffe28a;
+      transform: scale(1.07);
+      box-shadow: 0 0 24px rgba(246, 211, 121, 0.7);
+    }
+    .inst-label { font-size: 15px; font-weight: 700; color: #ffd978; margin-bottom: 2px; }
+    .inst-text  { font-size: 14px; font-weight: 500; color: #fff; line-height: 1.3; }
+
+    .btn-gold {
+      width: 84%;
+      padding: 15px 24px;
+      border-radius: 999px;
+      border: 2px solid #fff0b8;
+      background: linear-gradient(180deg, #ffe799 0%, #e5b245 55%, #c4871d 100%);
+      color: #520a0e;
+      font-family: 'Fredoka', sans-serif;
+      font-size: 21px;
+      font-weight: 700;
+      letter-spacing: 1px;
+      box-shadow: 0 10px 26px rgba(0,0,0,0.45), 0 0 18px rgba(246,211,121,0.45);
+      cursor: pointer;
+      transition: transform 0.15s ease, opacity 0.3s ease;
+    }
+    .btn-gold:active { transform: scale(0.95); }
+    .btn-gold:disabled { opacity: 0.6; pointer-events: none; }
+
+    /* ================= STEP 2: 5s COUNTDOWN DIAL ================= */
+    .dial-wrap {
+      position: relative;
+      width: 188px;
+      height: 188px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .dial-svg { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); }
+    .dial-bg { fill: rgba(95, 10, 15, 0.66); stroke: rgba(246, 211, 121, 0.24); stroke-width: 10; }
+    .dial-ticks { fill: none; stroke: rgba(255, 232, 163, 0.5); stroke-width: 4; stroke-dasharray: 2 10; }
+    .dial-progress {
+      fill: none; stroke: #f6d379; stroke-width: 10; stroke-linecap: round;
+      stroke-dasharray: 502; stroke-dashoffset: 0;
+      transition: stroke-dashoffset 0.95s linear;
+      filter: drop-shadow(0 0 10px rgba(246, 211, 121, 0.85));
+    }
+    .countdown-num {
+      font-family: 'Fredoka', sans-serif;
+      font-size: 78px;
+      font-weight: 700;
+      color: #fff4d2;
+      text-shadow: 0 4px 18px rgba(0,0,0,0.45);
+      z-index: 2;
+      animation: popBeat 1s infinite;
+    }
+    @keyframes popBeat { 0% { transform: scale(1.16); } 100% { transform: scale(1); } }
+
+    .pill-bottom {
+      width: 92%;
+      padding: 13px 16px;
+      border-radius: 999px;
+      border: 2px solid #f0c96b;
+      background: rgba(105, 14, 20, 0.76);
+      color: #fff4d6;
+      font-size: 15px;
+      font-weight: 600;
+      box-shadow: 0 8px 20px rgba(0,0,0,0.3);
+    }
+
+    /* ================= STEP 3: HIGH-DPI METALLIC WHEEL ================= */
+    .wheel-stage {
+      position: relative;
+      width: 280px;
+      height: 280px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      margin: auto 0;
+    }
+    .wheel-pointer {
+      position: absolute;
+      top: -15px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 0; height: 0;
+      border-left: 16px solid transparent;
+      border-right: 16px solid transparent;
+      border-top: 30px solid #c9252c;
+      filter: drop-shadow(0 4px 5px rgba(0,0,0,0.35));
+      z-index: 10;
+    }
+    .wheel-pointer::after {
+      content: '';
+      position: absolute;
+      top: -28px; left: -10px;
+      border-left: 10px solid transparent;
+      border-right: 10px solid transparent;
+      border-top: 20px solid #f6d379;
+    }
+    #wheel-canvas {
+      width: 272px;
+      height: 272px;
+      border-radius: 50%;
+      box-shadow: 0 14px 34px rgba(0,0,0,0.25);
+      transition: transform 3s cubic-bezier(0.12, 0.85, 0.22, 1);
+    }
+    .wheel-heading {
+      font-family: 'Fredoka', sans-serif;
+      font-size: 30px;
+      font-weight: 700;
+      color: #5a0d12;
+      line-height: 1.15;
+    }
+    .wheel-sub { font-size: 14.5px; font-weight: 600; color: #9a6b16; margin-top: 4px; min-height: 22px; }
+
+    /* ================= STEPS 4, 5, 6 & NAUGHTY CARDS ================= */
+    .ornate-card {
+      position: relative;
+      width: 100%;
+      flex: 1;
+      max-height: 520px;
+      border-radius: 26px;
+      border: 2.5px solid #e6c173;
+      padding: 32px 22px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: space-between;
+      background: rgba(10, 38, 24, 0.64);
+      backdrop-filter: blur(7px);
+      box-shadow: 0 20px 50px rgba(0,0,0,0.5), inset 0 0 24px rgba(246,211,121,0.18);
+      margin: auto 0;
+    }
+    .ornate-card.red-card { background: rgba(118, 15, 20, 0.64); }
+    .ornate-card.naughty-card {
+      background: linear-gradient(160deg, rgba(168,26,32,0.92), rgba(95,12,16,0.96));
+    }
+
+    .float-hero {
+      font-size: 86px;
+      filter: drop-shadow(0 10px 24px rgba(246,211,121,0.55));
+      animation: heroFloat 2.4s ease-in-out infinite;
+    }
+    @keyframes heroFloat {
+      0%, 100% { transform: translateY(0) scale(1); }
+      50%      { transform: translateY(-10px) scale(1.06); }
+    }
+    .shooting-star {
+      font-size: 80px;
+      animation: starGlide 2.2s ease-in-out infinite;
+      filter: drop-shadow(0 0 22px #ffe28a);
+    }
+    @keyframes starGlide {
+      0%, 100% { transform: translate(-10px, 6px) scale(0.92) rotate(-8deg); }
+      50%      { transform: translate(10px, -6px) scale(1.1) rotate(8deg); }
+    }
+    .toffee-glow {
+      font-size: 92px;
+      animation: toffeeBounce 1.8s ease-in-out infinite;
+      filter: drop-shadow(0 0 28px rgba(255,215,0,0.85));
+    }
+    @keyframes toffeeBounce {
+      0%, 100% { transform: rotate(-12deg) scale(1); }
+      50%      { transform: rotate(12deg) scale(1.12); }
+    }
+
+    /* ================= PERMANENT BOTTOM TAGLINE ================= */
+    .dept-footer {
+      position: fixed;
+      bottom: max(12px, env(safe-area-inset-bottom));
+      left: 0; right: 0;
+      z-index: 30;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      pointer-events: none;
+    }
+    .dept-footer span {
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 2px;
+      text-transform: uppercase;
+      color: rgba(255, 232, 175, 0.88);
+      text-shadow: 0 1px 6px rgba(0,0,0,0.6);
+      transition: color 0.4s ease;
+    }
+    .dept-line { width: 20px; height: 1px; background: rgba(246, 211, 121, 0.58); }
+    body.theme-white .dept-footer span { color: #6b141a; text-shadow: none; }
+    body.theme-white .dept-line { background: rgba(107, 20, 26, 0.4); }
+  </style>
+</head>
+<body class="theme-red">
+
+  <!-- Animated Ken Burns Artwork Layer -->
+  <div class="bg-photo-wrap visible" id="bg-photo-wrap">
+    <img id="bg-photo" src="./step1.jpg" alt="" onerror="this.parentElement.classList.remove('visible');" />
+  </div>
+
+  <!-- Snowfall + Confetti Canvas -->
+  <canvas id="fx-canvas"></canvas>
+
+  <div class="stage">
+    <!-- Live EMQX MQTT Status Bar -->
+    <div class="top-bar">
+      <span><span id="mqttDot" class="dot"></span><span id="mqttText">Connecting Broker...</span></span>
+      <span>Sleigh Bot: <strong id="machState">READY</strong></span>
+    </div>
+
+    <!-- ================= STEP 1: WELCOME & INSTRUCTIONS ================= -->
+    <div class="screen active" id="screen-1">
+      <span class="sparkle" style="top:10%; left:10%; font-size:20px;">✦</span>
+      <span class="sparkle" style="top:16%; right:12%; font-size:24px; animation-delay:0.5s;">✦</span>
+
+      <div>
+        <div class="bell-top">🔔</div>
+        <div class="gold-title">Santa's<br>Magic Wish</div>
+      </div>
+
+      <div class="inst-ring">
+        <div class="inst-box" id="inst-1">
+          <div class="inst-label">🔔 1st Bell</div>
+          <div class="inst-text">Close your eyes &amp; make a wish</div>
+        </div>
+        <div class="inst-box" id="inst-2">
+          <div class="inst-label">🔔 🔔 🔔 3 Bells</div>
+          <div class="inst-text">Open your eyes!</div>
+        </div>
+      </div>
+
+      <button class="btn-gold" id="btn-next">NEXT</button>
+    </div>
+
+    <!-- ================= STEP 2: 5s COUNTDOWN -> 1st BELL -> 8s WISH -> 3 BELLS ================= -->
+    <div class="screen" id="screen-2">
+      <div class="bell-top" style="font-size:42px;">🔔</div>
+
+      <div class="dial-wrap">
+        <svg class="dial-svg" viewBox="0 0 180 180">
+          <circle class="dial-bg" cx="90" cy="90" r="80"></circle>
+          <circle class="dial-ticks" cx="90" cy="90" r="68"></circle>
+          <circle class="dial-progress" id="dial-ring" cx="90" cy="90" r="80"></circle>
+        </svg>
+        <div class="countdown-num" id="countdown-num">5</div>
+      </div>
+
+      <div class="gold-title" id="wish-heading" style="font-size:28px;">Get Ready...<br>1st Bell Soon!</div>
+
+      <div class="pill-bottom" id="wish-pill">Listen for the 1st bell...</div>
+    </div>
+
+    <!-- ================= STEP 3: 3s CHRISTMAS WHEEL ================= -->
+    <div class="screen" id="screen-3">
+      <div style="height:4px;"></div>
+
+      <div class="wheel-stage">
+        <div class="wheel-pointer"></div>
+        <canvas id="wheel-canvas" width="520" height="520"></canvas>
+      </div>
+
+      <div>
+        <div style="font-size:26px; margin-bottom:2px;">🔔</div>
+        <div class="wheel-heading" id="wheel-heading">Spinning...<br>Eyes Open!</div>
+        <div class="wheel-sub" id="wheel-sub">Santa is checking your wish...</div>
+      </div>
+    </div>
+
+    <!-- ================= STEP 4: WISHES COME TRUE ================= -->
+    <div class="screen" id="screen-4">
+      <div class="ornate-card">
+        <div style="font-size:12px; letter-spacing:2px; color:#f6d379; text-transform:uppercase; font-weight:700;">✨ You Made the Nice List ✨</div>
+        <div class="shooting-star">🌠</div>
+        <div class="script-title">May all your<br>Christmas wishes<br>come true!</div>
+        <div style="font-size:13.5px; color:#d1fae5; opacity:0.9;">Santa heard your wish...</div>
+      </div>
+    </div>
+
+    <!-- ================= STEP 5: MERRY CHRISTMAS ================= -->
+    <div class="screen" id="screen-5">
+      <div class="ornate-card red-card">
+        <div style="font-size:20px; letter-spacing:8px;">❄️ ✦ ❄️</div>
+        <div class="float-hero">🎄</div>
+        <div class="script-title" style="font-size:44px;">Merry<br>Christmas!</div>
+        <div style="font-size:15px; color:#ffe6b3;">Wishing you joy &amp; magic!</div>
+      </div>
+    </div>
+
+    <!-- ================= STEP 6: A GIFT FROM SANTA (+ EMQX MQTT DISPENSE) ================= -->
+    <div class="screen" id="screen-6">
+      <div class="ornate-card">
+        <div class="gold-title" style="font-size:36px;">A Gift From<br>Santa!</div>
+        <div class="toffee-glow">🍬</div>
+        <div style="font-size:15.5px; color:#ecfdf5; font-weight:500; line-height:1.5; background:rgba(0,0,0,0.28); padding:13px 16px; border-radius:14px;">
+          Collect your Christmas surprise from the tray below! 🎅✨
+        </div>
+      </div>
+    </div>
+
+    <!-- ================= NAUGHTY / ALREADY CLAIMED ================= -->
+    <div class="screen" id="screen-naughty">
+      <div class="ornate-card naughty-card">
+        <div class="gold-title" id="naughty-title">YOU ARE<br>NAUGHTY! 😈</div>
+        <div class="float-hero" id="naughty-icon">🚫</div>
+        <div id="naughty-msg" style="font-size:16.5px; color:#ffe4e6; font-weight:600; line-height:1.5;">
+          Already Claimed! No Candy.<br>Let the next person make a wish!
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Permanent Bottom Tagline on EVERY Screen -->
+  <div class="dept-footer">
+    <div class="dept-line"></div>
+    <span>Department of Engineering</span>
+    <div class="dept-line"></div>
+  </div>
+
+  <script>
+    // ================= REAL PUBLIC MQTT BROKER (MATCHES ESP32-S3 FIRMWARE!) =================
+    const MQTT_BROKER  = 'wss://broker.emqx.io:8084/mqtt';
+    const MQTT_TOPIC   = 'apiit/santa/dispense';
+    const MQTT_STATUS  = 'apiit/santa/status';
+    const COOKIE_NAME  = 'santa_vending_used';
+
+    // Secret engineer reset: append ?reset=1 to the URL
+    if (new URLSearchParams(window.location.search).get('reset') === '1') {
+      document.cookie = `${COOKIE_NAME}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/`;
+      try { localStorage.removeItem(COOKIE_NAME); } catch (e) {}
+    }
+
+    function setLock() {
+      const d = new Date(Date.now() + 12 * 3600 * 1000);
+      document.cookie = `${COOKIE_NAME}=true; expires=${d.toUTCString()}; path=/; SameSite=Lax`;
+      try { localStorage.setItem(COOKIE_NAME, 'true'); } catch (e) {}
+    }
+    function isLocked() {
+      let ls = false;
+      try { ls = localStorage.getItem(COOKIE_NAME) === 'true'; } catch (e) {}
+      return document.cookie.includes(`${COOKIE_NAME}=true`) || ls;
+    }
+
+    let mqttClient = null;
+    const mqttDot  = document.getElementById('mqttDot');
+    const mqttText = document.getElementById('mqttText');
+    const machState = document.getElementById('machState');
+
+    function connectMQTT() {
+      if (typeof mqtt === 'undefined') {
+        mqttText.textContent = 'MQTT Lib Offline';
+        return;
+      }
+      mqttClient = mqtt.connect(MQTT_BROKER, {
+        clientId: 'santa_web_' + Math.random().toString(16).slice(2, 10),
+        clean: true,
+        reconnectPeriod: 3000
+      });
+      mqttClient.on('connect', () => {
+        mqttDot.classList.add('ok');
+        mqttText.textContent = 'Broker Connected';
+        mqttClient.subscribe(MQTT_STATUS);
+      });
+      mqttClient.on('reconnect', () => {
+        mqttDot.classList.remove('ok');
+        mqttText.textContent = 'Reconnecting...';
+      });
+      mqttClient.on('message', (topic, payload) => {
+        if (topic === MQTT_STATUS) {
+          machState.textContent = payload.toString().trim();
+        }
+      });
+    }
+    connectMQTT();
+
+    function triggerDispense() {
+      if (mqttClient && mqttClient.connected) {
+        mqttClient.publish(MQTT_TOPIC, 'DISPENSE', { qos: 1 });
+      }
+    }
+
+    // ================= REAL MP3 SOUND EFFECTS + WEB AUDIO TICKS =================
+    const sfxBell1  = new Audio('./sfx/bell_single.mp3');
+    const sfxBell3  = new Audio('./sfx/bell_three.mp3');
+    const sfxChime  = new Audio('./sfx/magic_chime.mp3');
+    const sfxWin    = new Audio('./sfx/spin_win.mp3');
+    let audioCtx = null;
+
+    function unlockAudio() {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!audioCtx) audioCtx = new AC();
+      if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+      [sfxBell1, sfxBell3, sfxChime, sfxWin].forEach(a => {
+        try { a.volume = 1.0; a.load(); } catch (e) {}
+      });
+    }
+    function playSfx(audioEl) {
+      try { audioEl.currentTime = 0; audioEl.play().catch(() => {}); } catch (e) {}
+    }
+    function playTone(freq, dur, type = 'sine', vol = 0.2, delay = 0) {
+      if (!audioCtx) return;
+      const o = audioCtx.createOscillator();
+      const g = audioCtx.createGain();
+      o.type = type;
+      o.frequency.setValueAtTime(freq, audioCtx.currentTime + delay);
+      g.gain.setValueAtTime(vol, audioCtx.currentTime + delay);
+      g.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + delay + dur);
+      o.connect(g); g.connect(audioCtx.destination);
+      o.start(audioCtx.currentTime + delay);
+      o.stop(audioCtx.currentTime + delay + dur);
+    }
+    function playSpinTicks() {
+      let t = 0;
+      for (let i = 0; i < 18; i++) {
+        playTone(760 + i * 24, 0.04, 'triangle', 0.1, t);
+        t += 0.09 + i * 0.008;
+      }
+    }
+    function playNaughtySound() {
+      playTone(220, 0.35, 'sawtooth', 0.15, 0);
+      playTone(155, 0.55, 'sawtooth', 0.15, 0.28);
+    }
+
+    // ================= SCREEN & ANIMATED ARTWORK SWITCHER =================
+    const bgWrap = document.getElementById('bg-photo-wrap');
+    const bgPhoto = document.getElementById('bg-photo');
+
+    function setScreen(screenId, theme, photoUrl = null) {
+      document.body.className = theme;
+      document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
+      document.getElementById(screenId).classList.add('active');
+      if (photoUrl) {
+        bgPhoto.src = photoUrl;
+        bgWrap.classList.add('visible');
+      } else {
+        bgWrap.classList.remove('visible');
+      }
+    }
+
+    // ================= HIGH-DPI METALLIC GOLD WHEEL =================
+    const slices = [
+      { label: 'NICE!',        icon: '⭐', color: '#247345', type: 'NICE' },
+      { label: 'HO! HO! SPIN', icon: '🎁', color: '#bf262c', type: 'RETRY' },
+      { label: 'NICE!',        icon: '🎄', color: '#247345', type: 'NICE' },
+      { label: 'NAUGHTY!',     icon: '😈', color: '#94181d', type: 'NAUGHTY' },
+      { label: 'NICE!',        icon: '🍬', color: '#247345', type: 'NICE' },
+      { label: 'HO! HO! SPIN', icon: '🔔', color: '#bf262c', type: 'RETRY' },
+      { label: 'NICE!',        icon: '🎅', color: '#247345', type: 'NICE' },
+      { label: 'HO! HO! SPIN', icon: '⛄', color: '#bf262c', type: 'RETRY' }
+    ];
+
+    const wCanvas = document.getElementById('wheel-canvas');
+    const wCtx = wCanvas.getContext('2d');
+    let currentDeg = 0;
+    let spinAttempt = 0;
+
+    function drawWheel() {
+      const cx = 260, cy = 260, outerR = 252, r = 232;
+      const arc = (2 * Math.PI) / slices.length;
+
+      const rimGrad = wCtx.createLinearGradient(0, 0, 520, 520);
+      rimGrad.addColorStop(0, '#fff3b8');
+      rimGrad.addColorStop(0.5, '#d49a2a');
+      rimGrad.addColorStop(1, '#8c5d0c');
+      wCtx.beginPath();
+      wCtx.arc(cx, cy, outerR, 0, Math.PI * 2);
+      wCtx.fillStyle = rimGrad;
+      wCtx.fill();
+
+      slices.forEach((s, i) => {
+        const start = i * arc - Math.PI / 2;
+        wCtx.beginPath();
+        wCtx.moveTo(cx, cy);
+        wCtx.arc(cx, cy, r, start, start + arc);
+        wCtx.fillStyle = s.color;
+        wCtx.fill();
+        wCtx.strokeStyle = '#f6d379';
+        wCtx.lineWidth = 4;
+        wCtx.stroke();
+
+        wCtx.save();
+        wCtx.translate(cx, cy);
+        wCtx.rotate(start + arc / 2);
+        wCtx.textAlign = 'right';
+        wCtx.fillStyle = '#fff9e6';
+        wCtx.font = '700 20px Fredoka, Poppins, sans-serif';
+        wCtx.fillText(s.label, r - 18, 7);
+        wCtx.font = '26px sans-serif';
+        wCtx.fillText(s.icon, r - 155, 9);
+        wCtx.restore();
+      });
+
+      for (let i = 0; i < 16; i++) {
+        const a = (i * Math.PI * 2) / 16;
+        wCtx.beginPath();
+        wCtx.arc(cx + Math.cos(a) * (outerR - 10), cy + Math.sin(a) * (outerR - 10), 4.5, 0, Math.PI * 2);
+        wCtx.fillStyle = i % 2 === 0 ? '#fff9db' : '#f5c84c';
+        wCtx.fill();
+      }
+
+      const capGrad = wCtx.createRadialGradient(cx - 10, cy - 10, 6, cx, cy, 38);
+      capGrad.addColorStop(0, '#fff6c7');
+      capGrad.addColorStop(0.6, '#d99e2b');
+      capGrad.addColorStop(1, '#8c5c0a');
+      wCtx.beginPath();
+      wCtx.arc(cx, cy, 36, 0, Math.PI * 2);
+      wCtx.fillStyle = capGrad;
+      wCtx.fill();
+      wCtx.strokeStyle = '#fff4c2';
+      wCtx.lineWidth = 4;
+      wCtx.stroke();
+    }
+
+    // 85% NICE | 14% HO! HO! SPIN (auto-retry) | 1% NAUGHTY — Guaranteed NICE by 3rd spin!
+    function pickOutcome() {
+      spinAttempt++;
+      if (spinAttempt >= 3) return 'NICE';
+      const r = Math.random() * 100;
+      if (r < 85) return 'NICE';
+      if (r < 99) return 'RETRY';
+      return 'NAUGHTY';
+    }
+
+    // ================= 6-STEP FLOW =================
+    const btnNext = document.getElementById('btn-next');
+    const inst1 = document.getElementById('inst-1');
+    const inst2 = document.getElementById('inst-2');
+
+    btnNext.addEventListener('click', () => {
+      unlockAudio();
+      btnNext.disabled = true;
+      btnNext.textContent = 'GET READY...';
+
+      // Highlight instructions TWICE before starting countdown (NO cookie lock yet!)
+      playTone(880, 0.15, 'sine', 0.16, 0);
+      inst1.classList.add('highlight');
+
+      setTimeout(() => { inst1.classList.remove('highlight'); inst2.classList.add('highlight'); playTone(1046, 0.15, 'sine', 0.16, 0); }, 700);
+      setTimeout(() => { inst2.classList.remove('highlight'); inst1.classList.add('highlight'); playTone(880, 0.15, 'sine', 0.16, 0); }, 1400);
+      setTimeout(() => { inst1.classList.remove('highlight'); inst2.classList.add('highlight'); playTone(1046, 0.15, 'sine', 0.16, 0); }, 2100);
+      setTimeout(() => { inst2.classList.remove('highlight'); startCountdownPhase(); }, 2800);
+    });
+
+    function startCountdownPhase() {
+      setScreen('screen-2', 'theme-red', './step2.jpg');
+      const numEl = document.getElementById('countdown-num');
+      const ringEl = document.getElementById('dial-ring');
+      const headEl = document.getElementById('wish-heading');
+      const pillEl = document.getElementById('wish-pill');
+
+      let sec = 5;
+      numEl.textContent = sec;
+      ringEl.style.strokeDashoffset = 0;
+
+      const cd = setInterval(() => {
+        sec--;
+        if (sec > 0) {
+          numEl.textContent = sec;
+          ringEl.style.strokeDashoffset = 502 * ((5 - sec) / 5);
+          playTone(660, 0.08, 'sine', 0.13);
+        } else {
+          clearInterval(cd);
+          // 1st Bell -> Close Eyes & Make a Wish (8s)
+          playSfx(sfxBell1);
+          numEl.textContent = '🤫';
+          ringEl.style.strokeDashoffset = 502;
+          headEl.innerHTML = 'Close your eyes<br>&amp; make a wish!';
+          pillEl.textContent = 'Listen for the 3 bells to open...';
+
+          setTimeout(() => {
+            // 3 Bells -> Open Your Eyes!
+            playSfx(sfxBell3);
+            numEl.textContent = '🔔';
+            headEl.innerHTML = '3 Bells!<br>Open your eyes! ✨';
+            pillEl.textContent = 'Look at your screen now!';
+            setTimeout(() => runWheelSpin(), 1700);
+          }, 8000);
+        }
+      }, 1000);
+    }
+
+    function runWheelSpin() {
+      setScreen('screen-3', 'theme-white', null);
+      const wHead = document.getElementById('wheel-heading');
+      const wSub = document.getElementById('wheel-sub');
+
+      wHead.innerHTML = spinAttempt === 0 ? 'Spinning...<br>Eyes Open!' : 'Ho! Ho! Spin!<br>Spinning Again!';
+      wSub.textContent = 'Santa is checking your wish...';
+
+      const outcome = pickOutcome();
+      const validIdx = slices.map((s, idx) => (s.type === outcome ? idx : -1)).filter(i => i !== -1);
+      const targetIdx = validIdx[Math.floor(Math.random() * validIdx.length)];
+
+      const sliceDeg = 360 / slices.length;
+      const targetCenter = targetIdx * sliceDeg + sliceDeg / 2;
+      currentDeg = currentDeg + 360 * 6 + (360 - (currentDeg % 360)) + (360 - targetCenter);
+
+      setTimeout(() => {
+        wCanvas.style.transform = `rotate(${currentDeg}deg)`;
+        playSpinTicks();
+      }, 80);
+
+      setTimeout(() => {
+        if (outcome === 'RETRY') {
+          playSfx(sfxChime);
+          wHead.innerHTML = 'HO! HO! SPIN! 🎅';
+          wSub.textContent = 'Spinning again in 2 seconds...';
+          setTimeout(() => runWheelSpin(), 2000);
+        } else if (outcome === 'NICE') {
+          setLock(); // Lock cookie ONLY after final NICE result!
+          startNiceCelebrationSequence();
+        } else {
+          setLock(); // Lock cookie ONLY after final NAUGHTY result!
+          showNaughtyScreen(false);
+        }
+      }, 3200);
+    }
+
+    function startNiceCelebrationSequence() {
+      // Page 4: Wishes Come True
+      playSfx(sfxChime);
+      setScreen('screen-4', 'theme-emerald', './step4.jpg');
+
+      // Page 5: Merry Christmas (after 3.2s)
+      setTimeout(() => {
+        playSfx(sfxChime);
+        setScreen('screen-5', 'theme-red', './step5.jpg');
+      }, 3200);
+
+      // Page 6: A Gift From Santa + EMQX MQTT Dispense + Confetti (after 6.4s)
+      setTimeout(() => {
+        setScreen('screen-6', 'theme-emerald', './step6.jpg');
+        playSfx(sfxWin);
+        triggerDispense();
+        launchConfetti();
+        setTimeout(launchConfetti, 650);
+      }, 6400);
+    }
+
+    function showNaughtyScreen(alreadyUsed) {
+      setScreen('screen-naughty', 'theme-red', null);
+      playNaughtySound();
+      if (!alreadyUsed) {
+        document.getElementById('naughty-icon').textContent = '🪨';
+        document.getElementById('naughty-msg').innerHTML = 'You hit the rare 1% Naughty List!<br>Better luck next Christmas!';
+      }
+    }
+
+    // ================= SNOWFALL + OFFLINE CONFETTI =================
+    const fxCanvas = document.getElementById('fx-canvas');
+    const fxCtx = fxCanvas.getContext('2d');
+    let flakes = [];
+    let confettiPieces = [];
+
+    function initFx() {
+      fxCanvas.width = window.innerWidth;
+      fxCanvas.height = window.innerHeight;
+      flakes = Array.from({ length: 44 }, () => ({
+        x: Math.random() * fxCanvas.width,
+        y: Math.random() * fxCanvas.height,
+        r: Math.random() * 2.4 + 1,
+        s: Math.random() * 1.0 + 0.35,
+        d: Math.random() * 0.5 - 0.25
+      }));
+    }
+
+    function launchConfetti() {
+      const colors = ['#facc15', '#22c55e', '#ef4444', '#ffffff', '#38bdf8', '#f59e0b'];
+      for (let i = 0; i < 95; i++) {
+        confettiPieces.push({
+          x: fxCanvas.width / 2,
+          y: fxCanvas.height * 0.5,
+          vx: (Math.random() - 0.5) * 11,
+          vy: -4 - Math.random() * 9,
+          size: 5 + Math.random() * 6,
+          color: colors[i % colors.length],
+          rot: Math.random() * 360,
+          vrot: (Math.random() - 0.5) * 14,
+          life: 1.0
+        });
+      }
+    }
+
+    function animateFx() {
+      fxCtx.clearRect(0, 0, fxCanvas.width, fxCanvas.height);
+      const isWhite = document.body.classList.contains('theme-white');
+      fxCtx.fillStyle = isWhite ? 'rgba(217, 167, 74, 0.42)' : 'rgba(255, 255, 255, 0.72)';
+      flakes.forEach(f => {
+        fxCtx.beginPath();
+        fxCtx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
+        fxCtx.fill();
+        f.y += f.s; f.x += f.d;
+        if (f.y > fxCanvas.height) { f.y = -5; f.x = Math.random() * fxCanvas.width; }
+      });
+      confettiPieces = confettiPieces.filter(p => p.life > 0);
+      confettiPieces.forEach(p => {
+        p.x += p.vx; p.y += p.vy; p.vy += 0.28; p.rot += p.vrot; p.life -= 0.011;
+        fxCtx.save();
+        fxCtx.globalAlpha = Math.max(0, p.life);
+        fxCtx.translate(p.x, p.y);
+        fxCtx.rotate(p.rot * Math.PI / 180);
+        fxCtx.fillStyle = p.color;
+        fxCtx.fillRect(-p.size / 2, -p.size / 2, p.size, p.size * 0.6);
+        fxCtx.restore();
+      });
+      requestAnimationFrame(animateFx);
+    }
+
+    window.addEventListener('resize', initFx);
+    initFx();
+    animateFx();
+    drawWheel();
+
+    if (isLocked()) {
+      showNaughtyScreen(true);
+    }
+  </script>
+</body>
+</html>
