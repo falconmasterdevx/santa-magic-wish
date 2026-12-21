@@ -503,13 +503,14 @@
       </div>
     </div>
 
-    <!-- ================= NAUGHTY / ALREADY CLAIMED ================= -->
+    <!-- ================= ALREADY TRIED / MERRY CHRISTMAS ================= -->
     <div class="screen" id="screen-naughty">
-      <div class="ornate-card naughty-card">
-        <div class="gold-title" id="naughty-title">YOU ARE<br>NAUGHTY! 😈</div>
-        <div class="float-hero" id="naughty-icon">🚫</div>
-        <div id="naughty-msg" style="font-size:16.5px; color:#ffe4e6; font-weight:600; line-height:1.5;">
-          Already Claimed! No Candy.<br>Let the next person make a wish!
+      <div class="ornate-card red-card">
+        <div style="font-size:18px; letter-spacing:8px;">❄️ ✦ ❄️</div>
+        <div class="gold-title" id="naughty-title" style="font-size:32px;">You Already<br>Tried! 🎅</div>
+        <div class="float-hero" id="naughty-icon">🎄</div>
+        <div id="naughty-msg" style="font-size:16px; color:#fff3d1; font-weight:500; line-height:1.55;">
+          You have already made your wish!<br><strong style="color:#f6d379; font-size:20px;">Merry Christmas! ✨</strong>
         </div>
       </div>
     </div>
@@ -529,22 +530,34 @@
     const MQTT_STATUS  = 'apiit/santa/status';
     const COOKIE_NAME  = 'santa_vending_used';
 
-    // Secret engineer reset: append ?reset=1 to the URL
+    // Secret engineer reset: append ?reset=1 to the URL (auto-strips ?reset=1 so refresh won't keep resetting!)
     if (new URLSearchParams(window.location.search).get('reset') === '1') {
       document.cookie = `${COOKIE_NAME}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/`;
+      document.cookie = `${COOKIE_NAME}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=${location.pathname}`;
       try { localStorage.removeItem(COOKIE_NAME); } catch (e) {}
+      try { sessionStorage.removeItem(COOKIE_NAME); } catch (e) {}
+      try { history.replaceState({}, '', location.pathname); } catch (e) {}
     }
 
     function setLock() {
-      const d = new Date(Date.now() + 12 * 3600 * 1000);
-      document.cookie = `${COOKIE_NAME}=true; expires=${d.toUTCString()}; path=/; SameSite=Lax`;
+      const maxAge = 24 * 3600; // 24 hours
+      const exp = new Date(Date.now() + maxAge * 1000).toUTCString();
+      document.cookie = `${COOKIE_NAME}=true; max-age=${maxAge}; expires=${exp}; path=/; SameSite=Lax`;
+      document.cookie = `${COOKIE_NAME}=true; max-age=${maxAge}; expires=${exp}; path=${location.pathname}; SameSite=Lax`;
       try { localStorage.setItem(COOKIE_NAME, 'true'); } catch (e) {}
+      try { sessionStorage.setItem(COOKIE_NAME, 'true'); } catch (e) {}
     }
     function isLocked() {
-      let ls = false;
+      let ls = false, ss = false;
       try { ls = localStorage.getItem(COOKIE_NAME) === 'true'; } catch (e) {}
-      return document.cookie.includes(`${COOKIE_NAME}=true`) || ls;
+      try { ss = sessionStorage.getItem(COOKIE_NAME) === 'true'; } catch (e) {}
+      return document.cookie.includes(`${COOKIE_NAME}=true`) || ls || ss;
     }
+
+    // Re-check lock on browser Back/Forward cache restore too!
+    window.addEventListener('pageshow', () => {
+      if (isLocked()) showAlreadyTriedScreen();
+    });
 
     let mqttClient = null;
     const mqttDot  = document.getElementById('mqttDot');
@@ -716,14 +729,15 @@
       wCtx.stroke();
     }
 
-    // 85% NICE | 14% HO! HO! SPIN (auto-retry) | 1% NAUGHTY — Guaranteed NICE by 3rd spin!
+    // Realistic exciting wheel odds:
+    // Spin 1: 50% HO! HO! SPIN (auto-respin!), 50% NICE!
+    // Spin 2: 30% HO! HO! SPIN, 70% NICE!
+    // Spin 3: Guaranteed NICE! so every first-time visitor gets a treat.
     function pickOutcome() {
       spinAttempt++;
-      if (spinAttempt >= 3) return 'NICE';
-      const r = Math.random() * 100;
-      if (r < 85) return 'NICE';
-      if (r < 99) return 'RETRY';
-      return 'NAUGHTY';
+      if (spinAttempt === 1) return Math.random() < 0.50 ? 'RETRY' : 'NICE';
+      if (spinAttempt === 2) return Math.random() < 0.30 ? 'RETRY' : 'NICE';
+      return 'NICE';
     }
 
     // ================= 6-STEP FLOW =================
@@ -842,13 +856,13 @@
       }, 6400);
     }
 
-    function showNaughtyScreen(alreadyUsed) {
-      setScreen('screen-naughty', 'theme-red', null);
-      playNaughtySound();
-      if (!alreadyUsed) {
-        document.getElementById('naughty-icon').textContent = '🪨';
-        document.getElementById('naughty-msg').innerHTML = 'You hit the rare 1% Naughty List!<br>Better luck next Christmas!';
-      }
+    function showAlreadyTriedScreen() {
+      setScreen('screen-naughty', 'theme-red', './step5.jpg');
+    }
+
+    // Legacy alias
+    function showNaughtyScreen() {
+      showAlreadyTriedScreen();
     }
 
     // ================= SNOWFALL + OFFLINE CONFETTI =================
@@ -917,7 +931,7 @@
     drawWheel();
 
     if (isLocked()) {
-      showNaughtyScreen(true);
+      showAlreadyTriedScreen();
     }
   </script>
 </body>
