@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Santa Sleigh Bot — Remote Hardware Test | Department of Engineering</title>
+  <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+  <style>
+    :root { --bg:#0b1120; --card:#111827; --border:#334155; --text:#f1f5f9; --muted:#94a3b8; }
+    * { box-sizing:border-box; margin:0; padding:0; }
+    body { font-family:'Segoe UI',system-ui,sans-serif; background:var(--bg); color:var(--text); padding:18px; max-width:1100px; margin:0 auto; }
+    header { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:12px; background:var(--card); border:1px solid var(--border); border-radius:14px; padding:16px 20px; margin-bottom:18px; }
+    h1 { font-size:1.22rem; color:#fde68a; }
+    .sub { font-size:0.8rem; color:var(--muted); margin-top:3px; }
+    .pill { padding:6px 12px; border-radius:999px; font-size:0.78rem; font-weight:700; border:1px solid var(--border); background:#1e293b; }
+    .pill.ok { border-color:#22c55e; color:#86efac; background:rgba(34,197,94,.16); }
+    .grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(300px, 1fr)); gap:14px; margin-bottom:16px; }
+    .card { background:var(--card); border:1px solid var(--border); border-radius:14px; padding:16px; display:flex; flex-direction:column; gap:10px; }
+    .card h2 { font-size:0.96rem; color:#e2e8f0; border-bottom:1px solid #1f2937; padding-bottom:8px; display:flex; justify-content:space-between; }
+    .pin { font-size:0.72rem; color:#38bdf8; font-weight:600; }
+    .btn-row { display:flex; gap:8px; flex-wrap:wrap; }
+    button, select, a.nav-btn {
+      font-family:inherit; padding:9px 14px; border-radius:9px; border:1px solid var(--border);
+      background:#1e293b; color:#fff; font-weight:600; cursor:pointer; font-size:0.82rem;
+      text-decoration:none; display:inline-flex; align-items:center; justify-content:center; gap:6px;
+    }
+    button:hover, a.nav-btn:hover { filter:brightness(1.15); }
+    .btn-red { background:#b91c1c; border-color:#ef4444; }
+    .btn-green { background:#15803d; border-color:#22c55e; }
+    .btn-amber { background:#b45309; border-color:#f59e0b; }
+    .btn-blue { background:#0369a1; border-color:#38bdf8; }
+    .sensor-grid { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+    .sbox { background:#020617; border:1px solid #1e293b; border-radius:10px; padding:10px; text-align:center; }
+    .sbox .lbl { font-size:0.72rem; color:var(--muted); }
+    .sbox .val { font-size:1.25rem; font-weight:800; margin-top:4px; color:#38bdf8; }
+    .sbox.active .val { color:#4ade80; }
+    .log-box { background:#020617; border:1px solid #1e293b; border-radius:10px; padding:12px; height:170px; overflow-y:auto; font-family:Consolas,monospace; font-size:0.78rem; line-height:1.5; color:#cbd5e1; }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>🔧 Santa Sleigh Bot — Remote Hardware Test Panel</h1>
+      <div class="sub">Department of Engineering • Test every physical module live over MQTT</div>
+    </div>
+    <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+      <span id="mqttPill" class="pill">📡 Connecting EMQX...</span>
+      <a href="./dashboard.html" class="nav-btn btn-blue">📊 Telemetry Dashboard</a>
+      <button onclick="sendTest('TEST_STOP')" class="btn-red">🛑 Stop All / Standby</button>
+    </div>
+  </header>
+
+  <div class="grid">
+    <!-- 1. 2-Channel Relay Test -->
+    <div class="card">
+      <h2>💡 2-Channel Relay Lights <span class="pin">D32 / D33</span></h2>
+      <p style="font-size:0.8rem; color:var(--muted);">Tests each relay for 2 seconds then turns OFF.</p>
+      <div class="btn-row">
+        <button onclick="sendTest('TEST_RED')" class="btn-red" style="flex:1;">🔴 Test Red Relay (2s)</button>
+        <button onclick="sendTest('TEST_GREEN')" class="btn-green" style="flex:1;">🟢 Test Green Relay (2s)</button>
+      </div>
+    </div>
+
+    <!-- 2. Stepper & Aux Motor Test -->
+    <div class="card">
+      <h2>⚙️ Stepper &amp; Aux Motor <span class="pin">D14,27,26,25 &amp; GPIO 16</span></h2>
+      <p style="font-size:0.8rem; color:var(--muted);">Test 28BYJ-48 auger (1/2 turn) or GPIO 16 aux motor (2s).</p>
+      <div class="btn-row">
+        <button onclick="sendTest('TEST_STEPPER')" class="btn-amber" style="flex:1;">⚙️ Spin Stepper (½ Turn)</button>
+        <button onclick="sendTest('TEST_AUX')" class="btn-blue" style="flex:1;">⚡ Test Aux Motor (2s)</button>
+      </div>
+    </div>
+
+    <!-- 3. MP3-TF-16P V3.0 Audio Test -->
+    <div class="card">
+      <h2>🔊 MP3-TF-16P V3.0 Audio <span class="pin">D13 / D5</span></h2>
+      <p style="font-size:0.8rem; color:var(--muted);">Play any track (1–12) from your SD card directly.</p>
+      <div class="btn-row">
+        <select id="trackSel" style="flex:1;">
+          <option value="1">Track 1 — 0001 bg01</option>
+          <option value="2">Track 2 — 0001 bg02</option>
+          <option value="3">Track 3 — 0001 bg03</option>
+          <option value="4">Track 4 — 0001 bg04</option>
+          <option value="5">Track 5 — 0001 bg05</option>
+          <option value="6" selected>Track 6 — 0002 QR</option>
+          <option value="7">Track 7 — 0003 Rel (Release)</option>
+          <option value="8">Track 8 — 0004 Detect</option>
+          <option value="9">Track 9 — 0005 Next</option>
+          <option value="10">Track 10 — 0006 Cancel</option>
+          <option value="11">Track 11 — 0007 5sec Soff</option>
+          <option value="12">Track 12 — 0008 Stepback</option>
+        </select>
+        <button onclick="sendTest('TEST_MP3_' + document.getElementById('trackSel').value)" class="btn-green">▶ Play</button>
+      </div>
+    </div>
+
+    <!-- 4. Live Sensors Monitor -->
+    <div class="card" style="grid-column: 1 / -1;">
+      <h2>📏 Live Sensors Check (HC-SR04 + Keyestudio IR + Hidden Btn) <span class="pin">D18,19 / D21 / D22</span></h2>
+      <div class="btn-row" style="align-items:center;">
+        <button onclick="sendTest('TEST_SENSORS')" class="btn-blue">🔄 Read Sensors Now</button>
+        <label style="font-size:0.82rem; color:#cbd5e1; display:flex; align-items:center; gap:6px; cursor:pointer;">
+          <input type="checkbox" id="autoPollChk" /> Auto-Poll every 1.5s (Live View)
+        </label>
+      </div>
+      <div class="sensor-grid">
+        <div id="boxDist" class="sbox"><div class="lbl">HC-SR04 Ultrasonic (5–85 cm)</div><div id="vDist" class="val">-- cm</div></div>
+        <div id="boxIR" class="sbox"><div class="lbl">Keyestudio IR Drop (D21)</div><div id="vIR" class="val">--</div></div>
+        <div id="boxBtn" class="sbox"><div class="lbl">Hidden Push Button (D22)</div><div id="vBtn" class="val">--</div></div>
+        <div class="sbox"><div class="lbl">Wi-Fi Signal / Machine State</div><div id="vWifi" class="val">--</div></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>💻 ESP32 Live Test Response Log</h2>
+    <div id="logBox" class="log-box"></div>
+  </div>
+
+  <script>
+    const TOPIC_CMD = 'apiit/santa/test';
+    const TOPIC_RES = 'apiit/santa/test_res';
+    const mqttPill = document.getElementById('mqttPill');
+    const logBox = document.getElementById('logBox');
+
+    function addLog(msg) {
+      const d = document.createElement('div');
+      d.textContent = `[${new Date().toLocaleTimeString()}] ${msg}`;
+      logBox.appendChild(d);
+      logBox.scrollTop = logBox.scrollHeight;
+    }
+
+    const client = mqtt.connect('wss://broker.emqx.io:8084/mqtt', {
+      clientId: 'santa_test_' + Math.random().toString(16).slice(2, 10),
+      clean: true
+    });
+
+    client.on('connect', () => {
+      mqttPill.textContent = '📡 EMQX Connected';
+      mqttPill.classList.add('ok');
+      client.subscribe(TOPIC_RES);
+      addLog('Connected to broker.emqx.io! Ready to test ESP32 modules.');
+    });
+
+    client.on('message', (topic, payload) => {
+      const txt = payload.toString().trim();
+      if (topic === TOPIC_RES) {
+        try {
+          const obj = JSON.parse(txt);
+          if (obj.type === 'SENSORS') {
+            document.getElementById('vDist').textContent = `${obj.dist_cm} cm ${obj.on_carpet ? '(ON CARPET!)' : '(clear)'}`;
+            document.getElementById('boxDist').classList.toggle('active', !!obj.on_carpet);
+            document.getElementById('vIR').textContent = obj.ir_drop ? 'DETECTED!' : 'clear';
+            document.getElementById('boxIR').classList.toggle('active', !!obj.ir_drop);
+            document.getElementById('vBtn').textContent = obj.hidden_btn ? 'PRESSED!' : 'released';
+            document.getElementById('boxBtn').classList.toggle('active', !!obj.hidden_btn);
+            document.getElementById('vWifi').textContent = `${obj.rssi} dBm • ${obj.state}`;
+          } else {
+            addLog(`ESP32: ${obj.msg || txt}`);
+          }
+        } catch (e) {
+          addLog(`ESP32: ${txt}`);
+        }
+      }
+    });
+
+    function sendTest(cmd) {
+      if (!client.connected) {
+        alert('MQTT Broker not connected yet!');
+        return;
+      }
+      client.publish(TOPIC_CMD, cmd, { qos: 1 });
+      if (cmd !== 'TEST_SENSORS') addLog(`Sent -> ${cmd}`);
+    }
+    window.sendTest = sendTest;
+
+    setInterval(() => {
+      if (document.getElementById('autoPollChk').checked && client.connected) {
+        sendTest('TEST_SENSORS');
+      }
+    }, 1500);
+  </script>
+</body>
+</html>
