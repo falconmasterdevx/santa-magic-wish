@@ -246,18 +246,15 @@
   </div>
 
   <script>
-    // ================= AUTH GATE (Username: DOE) =================
+    // ================= SHA-256 AUTH GATE (No plaintext credentials in source) =================
     const AUTH_KEY = 'santa_hw_auth_ok_v1';
-    const EXPECTED_HASH = '1215499402'; // FNV-1a hash of credentials
+    const CRED_SHA256 = '82c5c2bcb1302ffdf36a49641a89a72b12904128e69ea394eb73d7cbcfffc68b';
     let isAuthed = false;
 
-    function quickHash(str) {
-      let h = 2166136261;
-      for (let i = 0; i < str.length; i++) {
-        h ^= str.charCodeAt(i);
-        h = Math.imul(h, 16777619);
-      }
-      return String(h >>> 0);
+    async function sha256Hex(text) {
+      const data = new TextEncoder().encode(text);
+      const buf = await crypto.subtle.digest('SHA-256', data);
+      return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('');
     }
 
     function unlockApp() {
@@ -273,11 +270,12 @@
     }
     window.logoutPanel = logoutPanel;
 
-    document.getElementById('loginForm').addEventListener('submit', (e) => {
+    document.getElementById('loginForm').addEventListener('submit', async (e) => {
       e.preventDefault();
       const u = document.getElementById('uInput').value.trim();
       const p = document.getElementById('pInput').value;
-      if (u === 'DOE' && p === 'DOECP2026') {
+      const digest = await sha256Hex(`${u}:${p}`);
+      if (digest === CRED_SHA256) {
         try { sessionStorage.setItem(AUTH_KEY, '1'); } catch (err) {}
         document.getElementById('authErr').textContent = '';
         unlockApp();

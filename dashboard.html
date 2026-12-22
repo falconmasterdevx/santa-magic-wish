@@ -53,6 +53,7 @@
       <span id="statePill" class="pill">Machine: --</span>
       <a href="./test.html" style="padding:8px 14px; border-radius:8px; border:1px solid #38bdf8; background:#0369a1; color:#fff; font-weight:600; font-size:0.82rem; text-decoration:none;">🔧 Hardware Test</a>
       <button id="releaseBtn" style="background:#d97706; border-color:#fbbf24;">🍬 Release Toffee Now</button>
+      <button id="syncBtn" style="background:#4f46e5; border-color:#818cf8;">☁️ Sync Logs Now</button>
       <button id="csvBtn" class="btn-green">⬇ Export CSV</button>
       <button id="clearBtn" class="btn-red">🗑 Clear Log</button>
     </div>
@@ -91,9 +92,8 @@
   <script>
     const STORE_KEY = 'santa_telemetry_events_v1';
     const TOPIC_HISTORY = 'apiit/santa/history';
-    const MAX_SYNC_EVENTS = 150;
+    const MAX_SYNC_EVENTS = 60;
     let events = [];
-    let historySynced = false;
     try { events = JSON.parse(localStorage.getItem(STORE_KEY) || '[]'); } catch (e) { events = []; }
 
     function eventKey(e) {
@@ -127,7 +127,8 @@
       if (!client || !client.connected) return;
       try {
         const snapshot = events.slice(0, MAX_SYNC_EVENTS);
-        client.publish(TOPIC_HISTORY, JSON.stringify({ v: 1, updated: Date.now(), events: snapshot }), { qos: 1, retain: true });
+        client.publish(TOPIC_HISTORY, JSON.stringify({ v: 2, updated: Date.now(), events: snapshot }), { qos: 1, retain: true });
+        mqttPill.textContent = `📡 Cloud Synced (${snapshot.length})`;
       } catch (e) {}
     }
 
@@ -193,13 +194,15 @@
     const statePill = document.getElementById('statePill');
 
     client.on('connect', () => {
-      mqttPill.textContent = '📡 EMQX Connected (Cloud Sync ON)';
+      mqttPill.textContent = '📡 EMQX Connected (Syncing...)';
       mqttPill.classList.add('ok');
       client.subscribe(['apiit/santa/metrics', 'apiit/santa/status', TOPIC_HISTORY]);
-      // If we already have local logs and broker has no retained history yet, share after 2s
+      // Always merge & re-publish local logs 2s after connecting so all devices stay in sync!
       setTimeout(() => {
-        if (!historySynced && events.length > 0) {
+        if (events.length > 0) {
           publishHistorySnapshot();
+        } else {
+          mqttPill.textContent = '📡 EMQX Connected (Cloud Sync ON)';
         }
       }, 2000);
     });
@@ -208,7 +211,6 @@
       if (topic === 'apiit/santa/status') {
         statePill.textContent = 'Machine: ' + txt;
       } else if (topic === TOPIC_HISTORY) {
-        historySynced = true;
         if (!txt) return;
         try {
           const snap = JSON.parse(txt);
@@ -217,8 +219,10 @@
               events = [];
               save();
               render();
+              mqttPill.textContent = '📡 Cloud Synced (0)';
             } else {
               mergeEvents(snap.events);
+              mqttPill.textContent = `📡 Cloud Synced (${events.length})`;
             }
           }
         } catch (e) {}
@@ -250,6 +254,18 @@
       const old = btn.textContent;
       btn.textContent = '✅ Sent! Dispensing...';
       setTimeout(() => { btn.textContent = old; }, 2200);
+    };
+
+    document.getElementById('syncBtn').onclick = () => {
+      if (!client.connected) {
+        alert('MQTT Broker not connected yet!');
+        return;
+      }
+      publishHistorySnapshot();
+      const b = document.getElementById('syncBtn');
+      const old = b.textContent;
+      b.textContent = `✅ Synced (${events.length})!`;
+      setTimeout(() => { b.textContent = old; }, 2000);
     };
 
     document.getElementById('csvBtn').onclick = () => {
