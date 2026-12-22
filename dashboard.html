@@ -34,6 +34,9 @@
     .tag-rep { background:rgba(239,68,68,.22); color:#fca5a5; }
     .tag-det { background:rgba(56,189,248,.22); color:#7dd3fc; }
     .tag-warn { background:rgba(245,158,11,.28); color:#fde047; }
+    .tag-scan { background:rgba(168,85,247,.25); color:#d8b4fe; }
+    .tag-sent { background:rgba(59,130,246,.25); color:#93c5fd; }
+    .dup-badge { display:inline-block; margin-left:6px; padding:2px 7px; border-radius:6px; background:#b91c1c; color:#fef2f2; font-size:0.7rem; font-weight:700; }
     #jamBanner { display:none; background:#b91c1c; border:2px solid #fca5a5; color:#fff; padding:14px 18px; border-radius:12px; margin-bottom:16px; font-weight:700; justify-content:space-between; align-items:center; animation:flashWarn 1s infinite alternate; }
     #jamBanner.show { display:flex; }
     @keyframes flashWarn { from { background:#b91c1c; } to { background:#7f1d1d; } }
@@ -62,6 +65,7 @@
 
   <div class="kpis">
     <div class="kpi"><div class="label">Total People Detected</div><div id="kPeople" class="val">0</div></div>
+    <div class="kpi"><div class="label">Unique Devices Scanned</div><div id="kDevices" class="val" style="color:#c084fc;">0</div></div>
     <div class="kpi green"><div class="label">Total Toffees Dispensed</div><div id="kDisp" class="val">0</div></div>
     <div class="kpi amber"><div class="label">Avg Drop Time (Motor → IR)</div><div id="kAvg" class="val">0.00s</div></div>
     <div class="kpi"><div class="label">Last Drop Time</div><div id="kLast" class="val">--</div></div>
@@ -97,7 +101,11 @@
       const ppl  = events.filter(e => e.event === 'PERSON_DETECTED');
       const disp = events.filter(e => e.event === 'DISPENSE_OK');
       const reps = events.filter(e => e.event === 'ALREADY_TRIED');
+      const uniqueDevs = new Set(events.map(e => e.fp_hash || e.device_id).filter(Boolean));
+      const dispensedFps = new Set(events.filter(e => e.event === 'DISPENSE_SENT' && e.fp_hash).map(e => e.fp_hash));
+
       document.getElementById('kPeople').textContent = ppl.length;
+      document.getElementById('kDevices').textContent = uniqueDevs.size;
       document.getElementById('kDisp').textContent = disp.length;
       document.getElementById('kRep').textContent = reps.length;
 
@@ -114,12 +122,19 @@
       tbody.innerHTML = events.map(e => {
         const cls = e.event === 'DISPENSE_OK' ? 'tag-disp'
                   : (e.event === 'PERSON_DETECTED' ? 'tag-det'
-                  : (e.event === 'TOFFEE_JAM_10S' ? 'tag-warn' : 'tag-rep'));
-        const info = e.event === 'PERSON_DETECTED'
-          ? `HC-SR04 (${e.dist_cm} cm)`
-          : (e.event === 'TOFFEE_JAM_10S'
-              ? '⚠️ Hopper Empty / Jam (>10s)'
-              : (e.device_id ? `${e.device_id} (${e.platform || ''})` : 'ESP32-SleighBot'));
+                  : (e.event === 'TOFFEE_JAM_10S' ? 'tag-warn'
+                  : (e.event === 'QR_SCANNED' ? 'tag-scan'
+                  : (e.event === 'DISPENSE_SENT' ? 'tag-sent' : 'tag-rep'))));
+        let info = 'ESP32-SleighBot';
+        if (e.event === 'PERSON_DETECTED') {
+          info = `HC-SR04 (${e.dist_cm} cm)`;
+        } else if (e.event === 'TOFFEE_JAM_10S') {
+          info = '⚠️ Hopper Empty / Jam (>10s)';
+        } else if (e.device_id || e.fp_hash) {
+          const dupTag = (e.event === 'QR_SCANNED' && e.fp_hash && dispensedFps.has(e.fp_hash))
+            ? `<span class="dup-badge">⚠️ SAME DEVICE (Incognito/Cleared)</span>` : '';
+          info = `<strong>${e.device_id || ''}</strong> ${e.fp_hash ? `(${e.fp_hash})` : ''} — ${e.device_info || e.platform || ''}${e.ip ? ` • IP: ${e.ip}` : ''}${dupTag}`;
+        }
         return `
         <tr>
           <td>${new Date(e.ts).toLocaleTimeString()}</td>
@@ -177,9 +192,9 @@
     };
 
     document.getElementById('csvBtn').onclick = () => {
-      const rows = [['Timestamp','Event','Drop_Seconds','Drop_ms','Steps','Distance_cm','Device_ID','Platform']];
+      const rows = [['Timestamp','Event','Drop_Seconds','Drop_ms','Steps','Distance_cm','Device_ID','FP_Hash','Device_Info','IP']];
       events.forEach(e => rows.push([
-        new Date(e.ts).toISOString(), e.event, e.drop_sec ?? '', e.drop_ms ?? '', e.steps ?? '', e.dist_cm ?? '', e.device_id ?? '', e.platform ?? ''
+        new Date(e.ts).toISOString(), e.event, e.drop_sec ?? '', e.drop_ms ?? '', e.steps ?? '', e.dist_cm ?? '', e.device_id ?? '', e.fp_hash ?? '', `"${(e.device_info || e.platform || '').replace(/"/g,'')}"`, e.ip ?? ''
       ]));
       const csv = rows.map(r => r.join(',')).join('\n');
       const blob = new Blob([csv], { type: 'text/csv' });

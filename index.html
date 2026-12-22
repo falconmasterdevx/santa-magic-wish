@@ -541,15 +541,110 @@
       }
       return id;
     }
-    const DEVICE_ID = getOrCreateDeviceId();
-    let pendingRepeatMetric = false;
+
+    // Hardware/Browser Fingerprint (stays same even in Incognito or after clearing cookies!)
+    function computeDeviceFingerprint() {
+      try {
+        let glVendor = '';
+        try {
+          const c = document.createElement('canvas');
+          const gl = c.getContext('webgl') || c.getContext('experimental-webgl');
+          if (gl) {
+            const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+            if (dbg) glVendor = gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || '';
+          }
+        } catch (e) {}
+        const raw = [
+          navigator.platform || '',
+          screen.width + 'x' + screen.height + 'x' + (window.devicePixelRatio || 1),
+          navigator.hardwareConcurrency || '',
+          Intl.DateTimeFormat().resolvedOptions().timeZone || '',
+          navigator.language || '',
+          glVendor
+        ].join('|');
+        let h = 2166136261;
+        for (let i = 0; i < raw.length; i++) {
+          h ^= raw.charCodeAt(i);
+          h = Math.imul(h, 16777619);
+        }
+        return 'FP-' + (h >>> 0).toString(16).toUpperCase().padStart(8, '0');
+      } catch (e) {
+        return 'FP-UNKNOWN';
+      }
+    }
+
+    function getReadableDeviceInfo() {
+      const ua = navigator.userAgent || '';
+      let os = 'Device';
+      if (/iPhone/i.test(ua)) os = 'iPhone';
+      else if (/iPad/i.test(ua)) os = 'iPad';
+      else if (/Android/i.test(ua)) {
+        const m = ua.match(/Android\s[\d.]+;\s*([^;)]+)/i);
+        os = m && m[1] ? `Android (${m[1].trim().slice(0, 22)})` : 'Android';
+      } else if (/Windows/i.test(ua)) os = 'Windows PC';
+      else if (/Mac/i.test(ua)) os = 'Mac';
+
+      let br = 'Browser';
+      if (/CriOS|Chrome/i.test(ua) && !/Edg/i.test(ua)) br = 'Chrome';
+      else if (/Safari/i.test(ua) && !/Chrome/i.test(ua)) br = 'Safari';
+      else if (/Edg/i.test(ua)) br = 'Edge';
+      else if (/Firefox/i.test(ua)) br = 'Firefox';
+      return `${os} • ${br} (${screen.width}x${screen.height})`;
+    }
+
+    const DEVICE_ID   = getOrCreateDeviceId();
+    const FP_HASH     = computeDeviceFingerprint();
+    const DEVICE_INFO = getReadableDeviceInfo();
+    let PUBLIC_IP     = '';
+    let pendingMetricsQueue = [];
+
+    // Non-blocking public IP lookup (2s timeout)
+    fetch('https://api.ipify.org?format=json', { signal: AbortSignal.timeout ? AbortSignal.timeout(2000) : undefined })
+      .then(r => r.json())
+      .then(d => { if (d && d.ip) PUBLIC_IP = d.ip; })
+      .catch(() => {});
 
     function publishMetric(obj) {
+      const payload = Object.assign({
+        device_id: DEVICE_ID,
+        fp_hash: FP_HASH,
+        device_info: DEVICE_INFO,
+        ip: PUBLIC_IP || undefined,
+        platform: navigator.platform || 'mobile',
+        time: new Date().toISOString()
+      }, obj);
       if (mqttClient && mqttClient.connected) {
-        mqttClient.publish(MQTT_METRICS, JSON.stringify(obj), { qos: 1 });
+        mqttClient.publish(MQTT_METRICS, JSON.stringify(payload), { qos: 1 });
         return true;
       }
+      pendingMetricsQueue.push(payload);
       return false;
+    }
+
+    // IndexedDB persistent lock (survives cookie clears!)
+    function idbSetLock(val) {
+      try {
+        const req = indexedDB.open('SantaLockDB', 1);
+        req.onupgradeneeded = () => { req.result.createObjectStore('kv'); };
+        req.onsuccess = () => {
+          const tx = req.result.transaction('kv', 'readwrite');
+          if (val) tx.objectStore('kv').put('true', COOKIE_NAME);
+          else tx.objectStore('kv').delete(COOKIE_NAME);
+        };
+      } catch (e) {}
+    }
+    function idbCheckLock(cb) {
+      try {
+        const req = indexedDB.open('SantaLockDB', 1);
+        req.onupgradeneeded = () => { req.result.createObjectStore('kv'); };
+        req.onsuccess = () => {
+          const tx = req.result.transaction('kv', 'readonly');
+          const g = tx.objectStore('kv').get(COOKIE_NAME);
+          g.onsuccess = () => cb(g.result === 'true');
+          g.onerror = () => cb(false);
+        };
+        req.onerror = () => cb(false);
+      } catch (e) { cb(false); }
     }
 
     // Secret engineer reset: append ?reset=1 to the URL (auto-strips ?reset=1 so refresh won't keep resetting!)
@@ -558,6 +653,7 @@
       document.cookie = `${COOKIE_NAME}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=${location.pathname}`;
       try { localStorage.removeItem(COOKIE_NAME); } catch (e) {}
       try { sessionStorage.removeItem(COOKIE_NAME); } catch (e) {}
+      idbSetLock(false);
       try { history.replaceState({}, '', location.pathname); } catch (e) {}
     }
 
@@ -568,6 +664,7 @@
       document.cookie = `${COOKIE_NAME}=true; max-age=${maxAge}; expires=${exp}; path=${location.pathname}; SameSite=Lax`;
       try { localStorage.setItem(COOKIE_NAME, 'true'); } catch (e) {}
       try { sessionStorage.setItem(COOKIE_NAME, 'true'); } catch (e) {}
+      idbSetLock(true);
     }
     function isLocked() {
       let ls = false, ss = false;
@@ -600,14 +697,11 @@
         mqttDot.classList.add('ok');
         mqttText.textContent = 'Broker Connected';
         mqttClient.subscribe(MQTT_STATUS);
-        if (pendingRepeatMetric) {
-          pendingRepeatMetric = false;
-          publishMetric({
-            event: 'ALREADY_TRIED',
-            device_id: DEVICE_ID,
-            time: new Date().toISOString(),
-            platform: navigator.platform || 'mobile'
-          });
+        // Flush any queued device telemetry metrics once connected
+        while (pendingMetricsQueue.length > 0) {
+          const item = pendingMetricsQueue.shift();
+          if (PUBLIC_IP && !item.ip) item.ip = PUBLIC_IP;
+          mqttClient.publish(MQTT_METRICS, JSON.stringify(item), { qos: 1 });
         }
       });
       mqttClient.on('reconnect', () => {
@@ -626,6 +720,7 @@
       if (mqttClient && mqttClient.connected) {
         mqttClient.publish(MQTT_TOPIC, 'DISPENSE', { qos: 1 });
       }
+      publishMetric({ event: 'DISPENSE_SENT' });
     }
 
     // ================= REAL MP3 SOUND EFFECTS + WEB AUDIO TICKS =================
@@ -889,13 +984,7 @@
 
     function showAlreadyTriedScreen() {
       setScreen('screen-naughty', 'theme-red', './step5.jpg');
-      const sent = publishMetric({
-        event: 'ALREADY_TRIED',
-        device_id: DEVICE_ID,
-        time: new Date().toISOString(),
-        platform: navigator.platform || 'mobile'
-      });
-      if (!sent) pendingRepeatMetric = true;
+      publishMetric({ event: 'ALREADY_TRIED' });
     }
 
     // Legacy alias
@@ -970,6 +1059,16 @@
 
     if (isLocked()) {
       showAlreadyTriedScreen();
+    } else {
+      idbCheckLock((lockedInIdb) => {
+        if (lockedInIdb) {
+          setLock();
+          showAlreadyTriedScreen();
+        } else {
+          // Track every unique QR scan with device info + fingerprint!
+          setTimeout(() => publishMetric({ event: 'QR_SCANNED' }), 600);
+        }
+      });
     }
   </script>
 </body>
