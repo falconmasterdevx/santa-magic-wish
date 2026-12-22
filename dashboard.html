@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Santa Sleigh Bot — Live Telemetry Dashboard | Department of Engineering</title>
+  <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+  <style>
+    :root { --bg:#0b1120; --card:#111827; --border:#334155; --text:#f1f5f9; --muted:#94a3b8; }
+    * { box-sizing:border-box; margin:0; padding:0; }
+    body { font-family:'Segoe UI',system-ui,sans-serif; background:var(--bg); color:var(--text); padding:20px; }
+    header { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:12px; background:var(--card); border:1px solid var(--border); border-radius:14px; padding:16px 20px; margin-bottom:18px; }
+    h1 { font-size:1.25rem; color:#fde68a; }
+    .sub { font-size:0.82rem; color:var(--muted); margin-top:3px; }
+    .pill { padding:6px 12px; border-radius:999px; font-size:0.8rem; font-weight:700; border:1px solid var(--border); background:#1e293b; }
+    .pill.ok { border-color:#22c55e; color:#86efac; background:rgba(34,197,94,.16); }
+    button { padding:8px 14px; border-radius:8px; border:1px solid var(--border); background:#1e293b; color:#fff; font-weight:600; cursor:pointer; font-size:0.82rem; }
+    button:hover { filter:brightness(1.15); }
+    .btn-green { background:#15803d; border-color:#22c55e; }
+    .btn-red { background:#991b1b; border-color:#ef4444; }
+    .kpis { display:grid; grid-template-columns:repeat(auto-fit, minmax(200px, 1fr)); gap:14px; margin-bottom:18px; }
+    .kpi { background:var(--card); border:1px solid var(--border); border-radius:14px; padding:16px; }
+    .kpi .label { font-size:0.78rem; color:var(--muted); text-transform:uppercase; letter-spacing:0.6px; }
+    .kpi .val { font-size:2rem; font-weight:800; margin-top:6px; color:#38bdf8; }
+    .kpi.green .val { color:#4ade80; }
+    .kpi.amber .val { color:#fbbf24; }
+    .kpi.red .val { color:#f87171; }
+    .card { background:var(--card); border:1px solid var(--border); border-radius:14px; padding:16px; }
+    table { width:100%; border-collapse:collapse; margin-top:10px; font-size:0.86rem; }
+    th, td { text-align:left; padding:10px 12px; border-bottom:1px solid #1f2937; }
+    th { color:#94a3b8; font-size:0.76rem; text-transform:uppercase; }
+    .tag { padding:3px 9px; border-radius:999px; font-size:0.74rem; font-weight:700; }
+    .tag-disp { background:rgba(34,197,94,.2); color:#86efac; }
+    .tag-rep { background:rgba(239,68,68,.22); color:#fca5a5; }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>📊 Santa Sleigh Bot — Live Telemetry Dashboard</h1>
+      <div class="sub">Department of Engineering • Real-time Motor-to-IR Drop Time &amp; Repeat-Visitor Tracker</div>
+    </div>
+    <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+      <span id="mqttPill" class="pill">📡 Connecting EMQX...</span>
+      <span id="statePill" class="pill">Machine: --</span>
+      <button id="csvBtn" class="btn-green">⬇ Export CSV</button>
+      <button id="clearBtn" class="btn-red">🗑 Clear Log</button>
+    </div>
+  </header>
+
+  <div class="kpis">
+    <div class="kpi green"><div class="label">Total Toffees Dispensed</div><div id="kDisp" class="val">0</div></div>
+    <div class="kpi amber"><div class="label">Avg Drop Time (Motor → IR)</div><div id="kAvg" class="val">0.00s</div></div>
+    <div class="kpi"><div class="label">Last Drop Time</div><div id="kLast" class="val">--</div></div>
+    <div class="kpi red"><div class="label">Already-Tried (Blocked Repeats)</div><div id="kRep" class="val">0</div></div>
+  </div>
+
+  <div class="card">
+    <h2 style="font-size:1rem;">Live Event Log (Saved Automatically in Browser)</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>Time</th>
+          <th>Event</th>
+          <th>Drop Duration</th>
+          <th>Motor Steps</th>
+          <th>Device / Info</th>
+        </tr>
+      </thead>
+      <tbody id="logBody"></tbody>
+    </table>
+  </div>
+
+  <script>
+    const STORE_KEY = 'santa_telemetry_events_v1';
+    let events = [];
+    try { events = JSON.parse(localStorage.getItem(STORE_KEY) || '[]'); } catch (e) { events = []; }
+
+    function save() {
+      try { localStorage.setItem(STORE_KEY, JSON.stringify(events)); } catch (e) {}
+    }
+
+    function render() {
+      const disp = events.filter(e => e.event === 'DISPENSE_OK');
+      const reps = events.filter(e => e.event === 'ALREADY_TRIED');
+      document.getElementById('kDisp').textContent = disp.length;
+      document.getElementById('kRep').textContent = reps.length;
+
+      if (disp.length > 0) {
+        const avg = disp.reduce((a, b) => a + Number(b.drop_sec || 0), 0) / disp.length;
+        document.getElementById('kAvg').textContent = avg.toFixed(2) + 's';
+        document.getElementById('kLast').textContent = Number(disp[0].drop_sec || 0).toFixed(2) + 's';
+      } else {
+        document.getElementById('kAvg').textContent = '0.00s';
+        document.getElementById('kLast').textContent = '--';
+      }
+
+      const tbody = document.getElementById('logBody');
+      tbody.innerHTML = events.map(e => `
+        <tr>
+          <td>${new Date(e.ts).toLocaleTimeString()}</td>
+          <td><span class="tag ${e.event === 'DISPENSE_OK' ? 'tag-disp' : 'tag-rep'}">${e.event}</span></td>
+          <td>${e.event === 'DISPENSE_OK' ? Number(e.drop_sec).toFixed(2) + ' s (' + e.drop_ms + ' ms)' : '-'}</td>
+          <td>${e.steps ?? '-'}</td>
+          <td>${e.device_id ? e.device_id + ' (' + (e.platform || '') + ')' : 'ESP32-SleighBot'}</td>
+        </tr>
+      `).join('');
+    }
+    render();
+
+    const client = mqtt.connect('wss://broker.emqx.io:8084/mqtt', {
+      clientId: 'santa_dash_' + Math.random().toString(16).slice(2, 10),
+      clean: true
+    });
+    const mqttPill = document.getElementById('mqttPill');
+    const statePill = document.getElementById('statePill');
+
+    client.on('connect', () => {
+      mqttPill.textContent = '📡 EMQX Connected';
+      mqttPill.classList.add('ok');
+      client.subscribe(['apiit/santa/metrics', 'apiit/santa/status']);
+    });
+    client.on('message', (topic, payload) => {
+      const txt = payload.toString().trim();
+      if (topic === 'apiit/santa/status') {
+        statePill.textContent = 'Machine: ' + txt;
+      } else if (topic === 'apiit/santa/metrics') {
+        try {
+          const obj = JSON.parse(txt);
+          obj.ts = Date.now();
+          events.unshift(obj);
+          save();
+          render();
+        } catch (e) {}
+      }
+    });
+
+    document.getElementById('csvBtn').onclick = () => {
+      const rows = [['Timestamp','Event','Drop_Seconds','Drop_ms','Steps','Device_ID','Platform']];
+      events.forEach(e => rows.push([
+        new Date(e.ts).toISOString(), e.event, e.drop_sec ?? '', e.drop_ms ?? '', e.steps ?? '', e.device_id ?? '', e.platform ?? ''
+      ]));
+      const csv = rows.map(r => r.join(',')).join('\n');
+      const blob = new Blob([csv], { type: 'text/csv' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'santa_sleigh_bot_telemetry.csv';
+      a.click();
+    };
+
+    document.getElementById('clearBtn').onclick = () => {
+      if (confirm('Clear all saved telemetry logs?')) {
+        events = [];
+        save();
+        render();
+      }
+    };
+  </script>
+</body>
+</html>

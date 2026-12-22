@@ -528,7 +528,29 @@
     const MQTT_BROKER  = 'wss://broker.emqx.io:8084/mqtt';
     const MQTT_TOPIC   = 'apiit/santa/dispense';
     const MQTT_STATUS  = 'apiit/santa/status';
+    const MQTT_METRICS = 'apiit/santa/metrics';
     const COOKIE_NAME  = 'santa_vending_used';
+    const DEV_ID_KEY   = 'santa_device_id';
+
+    function getOrCreateDeviceId() {
+      let id = null;
+      try { id = localStorage.getItem(DEV_ID_KEY); } catch (e) {}
+      if (!id) {
+        id = 'DEV-' + Math.random().toString(36).substring(2, 8).toUpperCase();
+        try { localStorage.setItem(DEV_ID_KEY, id); } catch (e) {}
+      }
+      return id;
+    }
+    const DEVICE_ID = getOrCreateDeviceId();
+    let pendingRepeatMetric = false;
+
+    function publishMetric(obj) {
+      if (mqttClient && mqttClient.connected) {
+        mqttClient.publish(MQTT_METRICS, JSON.stringify(obj), { qos: 1 });
+        return true;
+      }
+      return false;
+    }
 
     // Secret engineer reset: append ?reset=1 to the URL (auto-strips ?reset=1 so refresh won't keep resetting!)
     if (new URLSearchParams(window.location.search).get('reset') === '1') {
@@ -578,6 +600,15 @@
         mqttDot.classList.add('ok');
         mqttText.textContent = 'Broker Connected';
         mqttClient.subscribe(MQTT_STATUS);
+        if (pendingRepeatMetric) {
+          pendingRepeatMetric = false;
+          publishMetric({
+            event: 'ALREADY_TRIED',
+            device_id: DEVICE_ID,
+            time: new Date().toISOString(),
+            platform: navigator.platform || 'mobile'
+          });
+        }
       });
       mqttClient.on('reconnect', () => {
         mqttDot.classList.remove('ok');
@@ -858,6 +889,13 @@
 
     function showAlreadyTriedScreen() {
       setScreen('screen-naughty', 'theme-red', './step5.jpg');
+      const sent = publishMetric({
+        event: 'ALREADY_TRIED',
+        device_id: DEVICE_ID,
+        time: new Date().toISOString(),
+        platform: navigator.platform || 'mobile'
+      });
+      if (!sent) pendingRepeatMetric = true;
     }
 
     // Legacy alias
