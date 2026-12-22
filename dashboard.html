@@ -48,6 +48,7 @@
     <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
       <span id="mqttPill" class="pill">📡 Connecting EMQX...</span>
       <span id="statePill" class="pill">Machine: --</span>
+      <button id="releaseBtn" style="background:#d97706; border-color:#fbbf24;">🍬 Release Toffee Now</button>
       <button id="csvBtn" class="btn-green">⬇ Export CSV</button>
       <button id="clearBtn" class="btn-red">🗑 Clear Log</button>
     </div>
@@ -161,6 +162,18 @@
         } catch (e) {}
       }
     });
+
+    document.getElementById('releaseBtn').onclick = () => {
+      if (!client.connected) {
+        alert('MQTT Broker not connected yet!');
+        return;
+      }
+      client.publish('apiit/santa/dispense', 'FORCE_DISPENSE', { qos: 1 });
+      const btn = document.getElementById('releaseBtn');
+      const old = btn.textContent;
+      btn.textContent = '✅ Sent! Dispensing...';
+      setTimeout(() => { btn.textContent = old; }, 2200);
+    };
 
     document.getElementById('csvBtn').onclick = () => {
       const rows = [['Timestamp','Event','Drop_Seconds','Drop_ms','Steps','Distance_cm','Device_ID','Platform']];
