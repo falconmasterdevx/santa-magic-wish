@@ -92,7 +92,7 @@
   <script>
     const STORE_KEY = 'santa_telemetry_events_v1';
     const TOPIC_HISTORY = 'apiit/santa/history';
-    const MAX_SYNC_EVENTS = 60;
+    const MAX_SYNC_EVENTS = 300; // Sync up to 300 latest events via MQTT; NEVER truncate localStorage!
     let events = [];
     try { events = JSON.parse(localStorage.getItem(STORE_KEY) || '[]'); } catch (e) { events = []; }
 
@@ -115,7 +115,6 @@
       });
       if (added > 0) {
         events.sort((a, b) => (b.ts || 0) - (a.ts || 0));
-        if (events.length > MAX_SYNC_EVENTS) events = events.slice(0, MAX_SYNC_EVENTS);
         save();
         render();
         return true;
@@ -126,9 +125,10 @@
     function publishHistorySnapshot() {
       if (!client || !client.connected) return;
       try {
+        // Send compact snapshot (up to 300 latest) without EVER trimming local events array
         const snapshot = events.slice(0, MAX_SYNC_EVENTS);
-        client.publish(TOPIC_HISTORY, JSON.stringify({ v: 2, updated: Date.now(), events: snapshot }), { qos: 1, retain: true });
-        mqttPill.textContent = `📡 Cloud Synced (${snapshot.length})`;
+        client.publish(TOPIC_HISTORY, JSON.stringify({ v: 3, updated: Date.now(), events: snapshot }), { qos: 1, retain: true });
+        mqttPill.textContent = `📡 Cloud Synced (${events.length})`;
       } catch (e) {}
     }
 
@@ -236,7 +236,6 @@
             document.getElementById('jamBanner').classList.remove('show');
           }
           events.unshift(obj);
-          if (events.length > MAX_SYNC_EVENTS) events = events.slice(0, MAX_SYNC_EVENTS);
           save();
           render();
           publishHistorySnapshot();
