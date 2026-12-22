@@ -33,6 +33,10 @@
     .tag-disp { background:rgba(34,197,94,.2); color:#86efac; }
     .tag-rep { background:rgba(239,68,68,.22); color:#fca5a5; }
     .tag-det { background:rgba(56,189,248,.22); color:#7dd3fc; }
+    .tag-warn { background:rgba(245,158,11,.28); color:#fde047; }
+    #jamBanner { display:none; background:#b91c1c; border:2px solid #fca5a5; color:#fff; padding:14px 18px; border-radius:12px; margin-bottom:16px; font-weight:700; justify-content:space-between; align-items:center; animation:flashWarn 1s infinite alternate; }
+    #jamBanner.show { display:flex; }
+    @keyframes flashWarn { from { background:#b91c1c; } to { background:#7f1d1d; } }
   </style>
 </head>
 <body>
@@ -48,6 +52,11 @@
       <button id="clearBtn" class="btn-red">🗑 Clear Log</button>
     </div>
   </header>
+
+  <div id="jamBanner">
+    <span>🚨 WARNING: 10 seconds passed with NO TOFFEE DETECTED! Check Hopper / Refill or Unjam!</span>
+    <button onclick="document.getElementById('jamBanner').classList.remove('show')">Dismiss</button>
+  </div>
 
   <div class="kpis">
     <div class="kpi"><div class="label">Total People Detected</div><div id="kPeople" class="val">0</div></div>
@@ -101,15 +110,19 @@
 
       const tbody = document.getElementById('logBody');
       tbody.innerHTML = events.map(e => {
-        const cls = e.event === 'DISPENSE_OK' ? 'tag-disp' : (e.event === 'PERSON_DETECTED' ? 'tag-det' : 'tag-rep');
+        const cls = e.event === 'DISPENSE_OK' ? 'tag-disp'
+                  : (e.event === 'PERSON_DETECTED' ? 'tag-det'
+                  : (e.event === 'TOFFEE_JAM_10S' ? 'tag-warn' : 'tag-rep'));
         const info = e.event === 'PERSON_DETECTED'
           ? `HC-SR04 (${e.dist_cm} cm)`
-          : (e.device_id ? `${e.device_id} (${e.platform || ''})` : 'ESP32-SleighBot');
+          : (e.event === 'TOFFEE_JAM_10S'
+              ? '⚠️ Hopper Empty / Jam (>10s)'
+              : (e.device_id ? `${e.device_id} (${e.platform || ''})` : 'ESP32-SleighBot'));
         return `
         <tr>
           <td>${new Date(e.ts).toLocaleTimeString()}</td>
           <td><span class="tag ${cls}">${e.event}</span></td>
-          <td>${e.event === 'DISPENSE_OK' ? Number(e.drop_sec).toFixed(2) + ' s (' + e.drop_ms + ' ms)' : '-'}</td>
+          <td>${e.event === 'DISPENSE_OK' ? Number(e.drop_sec).toFixed(2) + ' s (' + e.drop_ms + ' ms)' : (e.event === 'TOFFEE_JAM_10S' ? '> 10.0s' : '-')}</td>
           <td>${e.steps ?? '-'}</td>
           <td>${info}</td>
         </tr>`;
@@ -137,6 +150,11 @@
         try {
           const obj = JSON.parse(txt);
           obj.ts = Date.now();
+          if (obj.event === 'TOFFEE_JAM_10S') {
+            document.getElementById('jamBanner').classList.add('show');
+          } else if (obj.event === 'DISPENSE_OK') {
+            document.getElementById('jamBanner').classList.remove('show');
+          }
           events.unshift(obj);
           save();
           render();
