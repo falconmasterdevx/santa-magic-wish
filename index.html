@@ -673,9 +673,10 @@
       return document.cookie.includes(`${COOKIE_NAME}=true`) || ls || ss;
     }
 
-    // Re-check lock on browser Back/Forward cache restore too!
-    window.addEventListener('pageshow', () => {
-      if (isLocked()) showAlreadyTriedScreen();
+    // Re-check lock on browser Back/Forward cache restore ONLY (avoid double-firing on initial load!)
+    let alreadyTriedReported = false;
+    window.addEventListener('pageshow', (e) => {
+      if (e.persisted && isLocked()) showAlreadyTriedScreen();
     });
 
     let mqttClient = null;
@@ -984,7 +985,10 @@
 
     function showAlreadyTriedScreen() {
       setScreen('screen-naughty', 'theme-red', './step5.jpg');
-      publishMetric({ event: 'ALREADY_TRIED' });
+      if (!alreadyTriedReported) {
+        alreadyTriedReported = true;
+        publishMetric({ event: 'ALREADY_TRIED' });
+      }
     }
 
     // Legacy alias
