@@ -49,9 +49,49 @@
     .ctrl-group { display:flex; align-items:center; justify-content:space-between; gap:8px; background:#0b1220; border:1px solid #1e293b; padding:8px 10px; border-radius:9px; }
     .ctrl-lbl { font-size:0.82rem; font-weight:600; color:#e2e8f0; }
     footer { text-align:center; font-size:0.74rem; color:#64748b; margin-top:16px; }
+    /* Login Gate Overlay */
+    #authGate {
+      position:fixed; inset:0; z-index:9999; background:rgba(2,6,23,0.96); backdrop-filter:blur(8px);
+      display:flex; align-items:center; justify-content:center; padding:20px;
+    }
+    #authGate.hidden { display:none; }
+    .auth-box {
+      width:100%; max-width:380px; background:#111827; border:1px solid #334155; border-radius:16px;
+      padding:26px 24px; box-shadow:0 20px 50px rgba(0,0,0,0.65); display:flex; flex-direction:column; gap:14px;
+    }
+    .auth-box h2 { font-size:1.15rem; color:#fde68a; text-align:center; }
+    .auth-box p { font-size:0.8rem; color:#94a3b8; text-align:center; }
+    .auth-box label { font-size:0.78rem; color:#cbd5e1; font-weight:600; display:block; margin-bottom:5px; }
+    .auth-box input {
+      width:100%; padding:10px 12px; border-radius:9px; border:1px solid #334155;
+      background:#020617; color:#f8fafc; font-size:0.9rem; outline:none;
+    }
+    .auth-box input:focus { border-color:#38bdf8; }
+    .auth-err { color:#f87171; font-size:0.8rem; text-align:center; min-height:18px; font-weight:600; }
+    #appContent.locked { display:none; }
   </style>
 </head>
 <body>
+  <!-- PASSWORD PROTECTION OVERLAY -->
+  <div id="authGate">
+    <form class="auth-box" id="loginForm" autocomplete="off">
+      <h2>🔒 Hardware Test Panel Login</h2>
+      <p>Department of Engineering • Authorized Staff Only</p>
+      <div>
+        <label for="uInput">Username</label>
+        <input id="uInput" type="text" placeholder="Enter Username" required autofocus />
+      </div>
+      <div>
+        <label for="pInput">Password</label>
+        <input id="pInput" type="password" placeholder="Enter Password" required />
+      </div>
+      <div id="authErr" class="auth-err"></div>
+      <button type="submit" class="btn-blue" style="width:100%; padding:11px;">🔓 Unlock Hardware Panel</button>
+      <a href="./dashboard.html" class="nav-btn btn-dark" style="width:100%;">← Back to Telemetry Dashboard</a>
+    </form>
+  </div>
+
+  <div id="appContent" class="locked">
   <header>
     <div>
       <h1>🔧 Santa Sleigh Bot — Hardware ON/OFF &amp; Step-by-Step Session Simulator</h1>
@@ -61,6 +101,7 @@
       <span id="mqttPill" class="pill">📡 Connecting EMQX...</span>
       <a href="./dashboard.html" class="nav-btn btn-blue">📊 Telemetry Dashboard</a>
       <button onclick="stopAllAndReset()" class="btn-red">🛑 Stop All / Reset Standby</button>
+      <button onclick="logoutPanel()" class="btn-dark">🔒 Lock</button>
     </div>
   </header>
 
@@ -202,8 +243,49 @@
   </div>
 
   <footer>Department of Engineering — Santa Sleigh Bot Remote Test &amp; Session Simulator</footer>
+  </div>
 
   <script>
+    // ================= AUTH GATE (Username: DOE) =================
+    const AUTH_KEY = 'santa_hw_auth_ok_v1';
+    const EXPECTED_HASH = '1215499402'; // FNV-1a hash of credentials
+    let isAuthed = false;
+
+    function quickHash(str) {
+      let h = 2166136261;
+      for (let i = 0; i < str.length; i++) {
+        h ^= str.charCodeAt(i);
+        h = Math.imul(h, 16777619);
+      }
+      return String(h >>> 0);
+    }
+
+    function unlockApp() {
+      isAuthed = true;
+      document.getElementById('authGate').classList.add('hidden');
+      document.getElementById('appContent').classList.remove('locked');
+      initMqttIfNeeded();
+    }
+
+    function logoutPanel() {
+      try { sessionStorage.removeItem(AUTH_KEY); } catch (e) {}
+      location.reload();
+    }
+    window.logoutPanel = logoutPanel;
+
+    document.getElementById('loginForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const u = document.getElementById('uInput').value.trim();
+      const p = document.getElementById('pInput').value;
+      if (u === 'DOE' && p === 'DOECP2026') {
+        try { sessionStorage.setItem(AUTH_KEY, '1'); } catch (err) {}
+        document.getElementById('authErr').textContent = '';
+        unlockApp();
+      } else {
+        document.getElementById('authErr').textContent = '❌ Invalid Username or Password!';
+      }
+    });
+
     const TOPIC_CMD    = 'apiit/santa/test';
     const TOPIC_RES    = 'apiit/santa/test_res';
     const TOPIC_STATUS = 'apiit/santa/status';
@@ -212,6 +294,7 @@
     const simBanner    = document.getElementById('simBanner');
     const simBannerTxt = document.getElementById('simBannerTxt');
 
+    let client = null;
     let autoSimTimers = [];
     let autoSimActive = false;
 
@@ -229,66 +312,69 @@
       });
     }
 
-    const client = mqtt.connect('wss://broker.emqx.io:8084/mqtt', {
-      clientId: 'santa_test_' + Math.random().toString(16).slice(2, 10),
-      clean: true
-    });
+    function initMqttIfNeeded() {
+      if (client) return;
+      client = mqtt.connect('wss://broker.emqx.io:8084/mqtt', {
+        clientId: 'santa_test_' + Math.random().toString(16).slice(2, 10),
+        clean: true
+      });
 
-    client.on('connect', () => {
-      mqttPill.textContent = '📡 EMQX Connected';
-      mqttPill.classList.add('ok');
-      client.subscribe([TOPIC_RES, TOPIC_STATUS]);
-      addLog('Connected to broker.emqx.io! Ready for ON/OFF testing & Step-by-Step simulation.');
-      sendTest('TEST_SENSORS');
-    });
+      client.on('connect', () => {
+        mqttPill.textContent = '📡 EMQX Connected';
+        mqttPill.classList.add('ok');
+        client.subscribe([TOPIC_RES, TOPIC_STATUS]);
+        addLog('Connected to broker.emqx.io! Ready for ON/OFF testing & Step-by-Step simulation.');
+        sendTest('TEST_SENSORS');
+      });
 
-    client.on('message', (topic, payload) => {
-      const txt = payload.toString().trim();
-      if (topic === TOPIC_STATUS) {
-        updatePipeline(txt);
-        addLog(`STATE -> ${txt}`);
-        if (autoSimActive && txt === 'WAIT_LEAVE') {
-          simBannerTxt.textContent = 'Auto-Sim: Toffee dropped! Waiting for 0003 audio to finish, then stepping OFF carpet...';
-          // Step off virtual carpet so once 0003 finishes it flows naturally into COOLDOWN -> STANDBY!
-          autoSimTimers.push(setTimeout(() => {
-            sendTest('SIM_CARPET_OFF');
-          }, 2500));
-        }
-        if (autoSimActive && txt === 'COOLDOWN') {
-          simBannerTxt.textContent = 'Auto-Sim: Cooldown (0005) playing -> Will restart to STANDBY automatically!';
-        }
-        if (autoSimActive && txt === 'STANDBY') {
-          sendTest('SIM_CARPET_AUTO');
-          autoSimActive = false;
-          simBanner.classList.remove('show');
-          addLog('✅ Auto-Run Full Session COMPLETED & restored Real HC-SR04 Sensor!');
-        }
-        return;
-      }
-
-      if (topic === TOPIC_RES) {
-        try {
-          const obj = JSON.parse(txt);
-          if (obj.type === 'SENSORS') {
-            document.getElementById('vDist').textContent = `${obj.dist_cm} cm ${obj.on_carpet ? '(ON CARPET!)' : '(clear)'}`;
-            document.getElementById('boxDist').classList.toggle('active', !!obj.on_carpet);
-            document.getElementById('vIR').textContent = obj.ir_drop ? 'DETECTED!' : 'clear';
-            document.getElementById('boxIR').classList.toggle('active', !!obj.ir_drop);
-            document.getElementById('vBtn').textContent = obj.hidden_btn ? 'PRESSED!' : 'released';
-            document.getElementById('boxBtn').classList.toggle('active', !!obj.hidden_btn);
-            document.getElementById('vWifi').textContent = `${obj.rssi} dBm • ${obj.state}`;
-            if (obj.state) updatePipeline(obj.state);
-          } else {
-            addLog(`ESP32: ${obj.msg || txt}`);
+      client.on('message', (topic, payload) => {
+        const txt = payload.toString().trim();
+        if (topic === TOPIC_STATUS) {
+          updatePipeline(txt);
+          addLog(`STATE -> ${txt}`);
+          if (autoSimActive && txt === 'WAIT_LEAVE') {
+            simBannerTxt.textContent = 'Auto-Sim: Toffee dropped! Waiting for 0003 audio to finish, then stepping OFF carpet...';
+            autoSimTimers.push(setTimeout(() => {
+              sendTest('SIM_CARPET_OFF');
+            }, 2500));
           }
-        } catch (e) {
-          addLog(`ESP32: ${txt}`);
+          if (autoSimActive && txt === 'COOLDOWN') {
+            simBannerTxt.textContent = 'Auto-Sim: Cooldown (0005) playing -> Will restart to STANDBY automatically!';
+          }
+          if (autoSimActive && txt === 'STANDBY') {
+            sendTest('SIM_CARPET_AUTO');
+            autoSimActive = false;
+            simBanner.classList.remove('show');
+            addLog('✅ Auto-Run Full Session COMPLETED & restored Real HC-SR04 Sensor!');
+          }
+          return;
         }
-      }
-    });
+
+        if (topic === TOPIC_RES) {
+          try {
+            const obj = JSON.parse(txt);
+            if (obj.type === 'SENSORS') {
+              document.getElementById('vDist').textContent = `${obj.dist_cm} cm ${obj.on_carpet ? '(ON CARPET!)' : '(clear)'}`;
+              document.getElementById('boxDist').classList.toggle('active', !!obj.on_carpet);
+              document.getElementById('vIR').textContent = obj.ir_drop ? 'DETECTED!' : 'clear';
+              document.getElementById('boxIR').classList.toggle('active', !!obj.ir_drop);
+              document.getElementById('vBtn').textContent = obj.hidden_btn ? 'PRESSED!' : 'released';
+              document.getElementById('boxBtn').classList.toggle('active', !!obj.hidden_btn);
+              document.getElementById('vWifi').textContent = `${obj.rssi} dBm • ${obj.state}`;
+              if (obj.state) updatePipeline(obj.state);
+            } else {
+              addLog(`ESP32: ${obj.msg || txt}`);
+            }
+          } catch (e) {
+            addLog(`ESP32: ${txt}`);
+          }
+        }
+      });
+    }
 
     function sendTest(cmd) {
-      if (!client.connected) {
+      if (!isAuthed) return;
+      if (!client || !client.connected) {
         alert('MQTT Broker not connected yet!');
         return;
       }
@@ -313,17 +399,16 @@
     window.stopAllAndReset = stopAllAndReset;
 
     function startAutoFullSession() {
-      if (!client.connected) { alert('MQTT not connected yet!'); return; }
+      if (!isAuthed) return;
+      if (!client || !client.connected) { alert('MQTT not connected yet!'); return; }
       abortAutoSim();
       autoSimActive = true;
       simBanner.classList.add('show');
       simBannerTxt.textContent = 'Auto-Sim Step 1/4: Virtual Person stepped ON Green Carpet -> Detecting (5s)...';
       addLog('🎬 Starting Auto-Run Full Session Simulation...');
 
-      // Step 1: Virtual person steps on carpet (triggers DETECTING naturally in 0.5s, then READY at 5s!)
       sendTest('SIM_CARPET_ON');
 
-      // Step 2: After 10s (Detecting 5s + 5s in READY listening to 0002 QR), trigger DISPENSE!
       autoSimTimers.push(setTimeout(() => {
         if (!autoSimActive) return;
         simBannerTxt.textContent = 'Auto-Sim Step 2/4: READY (0002 QR) active -> Triggering DISPENSE in 5s...';
@@ -338,10 +423,15 @@
     window.startAutoFullSession = startAutoFullSession;
 
     setInterval(() => {
-      if (document.getElementById('autoPollChk').checked && client.connected) {
+      if (isAuthed && document.getElementById('autoPollChk').checked && client && client.connected) {
         sendTest('TEST_SENSORS');
       }
     }, 1500);
+
+    // Auto-unlock if already logged in during this browser session
+    try {
+      if (sessionStorage.getItem(AUTH_KEY) === '1') unlockApp();
+    } catch (e) {}
   </script>
 </body>
 </html>

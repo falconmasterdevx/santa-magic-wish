@@ -90,8 +90,46 @@
 
   <script>
     const STORE_KEY = 'santa_telemetry_events_v1';
+    const TOPIC_HISTORY = 'apiit/santa/history';
+    const MAX_SYNC_EVENTS = 150;
     let events = [];
+    let historySynced = false;
     try { events = JSON.parse(localStorage.getItem(STORE_KEY) || '[]'); } catch (e) { events = []; }
+
+    function eventKey(e) {
+      return `${e.event}|${e.device_id || ''}|${e.fp_hash || ''}|${Math.floor((e.ts || 0) / 1000)}|${e.steps || ''}|${e.dist_cm || ''}`;
+    }
+
+    function mergeEvents(incoming) {
+      if (!Array.isArray(incoming)) return false;
+      const seen = new Set(events.map(eventKey));
+      let added = 0;
+      incoming.forEach(item => {
+        if (!item || !item.event) return;
+        const k = eventKey(item);
+        if (!seen.has(k)) {
+          seen.add(k);
+          events.push(item);
+          added++;
+        }
+      });
+      if (added > 0) {
+        events.sort((a, b) => (b.ts || 0) - (a.ts || 0));
+        if (events.length > MAX_SYNC_EVENTS) events = events.slice(0, MAX_SYNC_EVENTS);
+        save();
+        render();
+        return true;
+      }
+      return false;
+    }
+
+    function publishHistorySnapshot() {
+      if (!client || !client.connected) return;
+      try {
+        const snapshot = events.slice(0, MAX_SYNC_EVENTS);
+        client.publish(TOPIC_HISTORY, JSON.stringify({ v: 1, updated: Date.now(), events: snapshot }), { qos: 1, retain: true });
+      } catch (e) {}
+    }
 
     function save() {
       try { localStorage.setItem(STORE_KEY, JSON.stringify(events)); } catch (e) {}
@@ -155,14 +193,35 @@
     const statePill = document.getElementById('statePill');
 
     client.on('connect', () => {
-      mqttPill.textContent = '📡 EMQX Connected';
+      mqttPill.textContent = '📡 EMQX Connected (Cloud Sync ON)';
       mqttPill.classList.add('ok');
-      client.subscribe(['apiit/santa/metrics', 'apiit/santa/status']);
+      client.subscribe(['apiit/santa/metrics', 'apiit/santa/status', TOPIC_HISTORY]);
+      // If we already have local logs and broker has no retained history yet, share after 2s
+      setTimeout(() => {
+        if (!historySynced && events.length > 0) {
+          publishHistorySnapshot();
+        }
+      }, 2000);
     });
     client.on('message', (topic, payload) => {
       const txt = payload.toString().trim();
       if (topic === 'apiit/santa/status') {
         statePill.textContent = 'Machine: ' + txt;
+      } else if (topic === TOPIC_HISTORY) {
+        historySynced = true;
+        if (!txt) return;
+        try {
+          const snap = JSON.parse(txt);
+          if (snap && Array.isArray(snap.events)) {
+            if (snap.cleared && snap.events.length === 0) {
+              events = [];
+              save();
+              render();
+            } else {
+              mergeEvents(snap.events);
+            }
+          }
+        } catch (e) {}
       } else if (topic === 'apiit/santa/metrics') {
         try {
           const obj = JSON.parse(txt);
@@ -173,8 +232,10 @@
             document.getElementById('jamBanner').classList.remove('show');
           }
           events.unshift(obj);
+          if (events.length > MAX_SYNC_EVENTS) events = events.slice(0, MAX_SYNC_EVENTS);
           save();
           render();
+          publishHistorySnapshot();
         } catch (e) {}
       }
     });
@@ -205,10 +266,13 @@
     };
 
     document.getElementById('clearBtn').onclick = () => {
-      if (confirm('Clear all saved telemetry logs?')) {
+      if (confirm('Clear all saved telemetry logs across ALL devices?')) {
         events = [];
         save();
         render();
+        if (client && client.connected) {
+          client.publish(TOPIC_HISTORY, JSON.stringify({ v: 1, cleared: true, updated: Date.now(), events: [] }), { qos: 1, retain: true });
+        }
       }
     };
   </script>
